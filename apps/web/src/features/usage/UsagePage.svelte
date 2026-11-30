@@ -41,6 +41,10 @@ const statuses = {
 	unavailable: 'Unavailable',
 	error: 'Could not refresh'
 };
+const hasConnectedProviders = $derived(
+	(usage.data?.providers.some((provider) => provider.status !== 'not_connected') ?? false) === true
+);
+const showConnectProviderMessage = $derived(usage.data !== null && !hasConnectedProviders);
 function providerUsage(provider: ModelMappingProvider): ProviderUsage | null {
 	return usage.data?.providers.find((item) => item.provider === provider) ?? null;
 }
@@ -63,52 +67,52 @@ onMount(() => {
 			><h1 class="text-xl font-semibold">Subscription usage</h1><p class="text-sm ug-description mt-1"
 				>Limits reported by your connected provider accounts.</p
 			></div>
-		<button
-			class="ug-button ug-primary min-w-28"
-			disabled={usage.loading}
-			onclick={() => void usage.refresh()}>{usage.loading ? 'Refreshing…' : 'Refresh'}</button>
+		{#if !showConnectProviderMessage}<button
+				class="ug-button ug-primary min-w-28"
+				disabled={usage.loading}
+				onclick={() => void usage.refresh()}>{usage.loading ? 'Refreshing…' : 'Refresh'}</button
+			>{/if}
 	</div>
-	<div class="flex flex-wrap items-center gap-3 text-sm">
-		<label class="flex items-center gap-2"
-			><input
-				type="checkbox"
-				checked={usage.preferences.autoRefresh}
-				disabled={saving}
-				onchange={(event) => void save({ autoRefresh: event.currentTarget.checked })} />Automatically refresh</label>
-		{#if usage.preferences.autoRefresh}
+	{#if !showConnectProviderMessage}<div class="flex flex-wrap items-center gap-3 text-sm">
 			<label class="flex items-center gap-2"
-				>Every <input
-					class="ug-input w-20"
-					type="number"
-					min="15"
-					max="3600"
-					step="1"
-					aria-label="Refresh interval in seconds"
-					value={editingInterval ? intervalDraft : usage.preferences.intervalSeconds}
-					oninput={(event) => {
-						editingInterval = true;
-						intervalDraft = event.currentTarget.valueAsNumber;
-					}}
-					onblur={commitInterval}
-					onkeydown={(event) => {
-						if (event.key === 'Enter') commitInterval();
-						if (event.key === 'Escape') {
-							editingInterval = false;
-							preferenceError = null;
-						}
-					}} /> seconds</label>
+				><input
+					type="checkbox"
+					checked={usage.preferences.autoRefresh}
+					disabled={saving}
+					onchange={(event) => void save({ autoRefresh: event.currentTarget.checked })} />Automatically refresh</label>
+			{#if usage.preferences.autoRefresh}
+				<label class="flex items-center gap-2"
+					>Every <input
+						class="ug-input w-20"
+						type="number"
+						min="15"
+						max="3600"
+						step="1"
+						aria-label="Refresh interval in seconds"
+						value={editingInterval ? intervalDraft : usage.preferences.intervalSeconds}
+						oninput={(event) => {
+							editingInterval = true;
+							intervalDraft = event.currentTarget.valueAsNumber;
+						}}
+						onblur={commitInterval}
+						onkeydown={(event) => {
+							if (event.key === 'Enter') commitInterval();
+							if (event.key === 'Escape') {
+								editingInterval = false;
+								preferenceError = null;
+							}
+						}} /> seconds</label>
+			{/if}
+		</div>
+		{#if !usage.preferences.autoRefresh}
+			<p class="text-sm ug-description">Enable automatic refresh to use status bar widgets. Your widget selections are kept.</p>
 		{/if}
-	</div>
-	{#if !usage.preferences.autoRefresh}
-		<p class="text-sm ug-description">Enable automatic refresh to use status bar widgets. Your widget selections are kept.</p>
 	{/if}
 	{#if preferenceError || usage.error}<p
 			class="text-sm ug-warning"
 			role="alert">{preferenceError ?? usage.error}</p
 		>{/if}
-	{#if usage.data && !usage.data.providers.some((provider) => provider.status !== 'not_connected')}<p class="ug-description"
-			>Connect a provider in Connection to see subscription usage.</p
-		>{/if}
+	{#if showConnectProviderMessage}<p class="ug-description">Connect a provider in Connection to see subscription usage.</p>{/if}
 	{#each providers.filter((name) => providerUsage(name)?.status !== 'not_connected' && providerUsage(name) !== null) as providerName (providerName)}
 		{@const provider = providerUsage(providerName)}
 		<article class="ug-panel p-5 space-y-4">

@@ -487,35 +487,23 @@ try {
 	await page.getByRole('heading', { name: 'Subscription usage', exact: true }).waitFor();
 	await page.getByText('Connect a provider in Connection to see subscription usage.', { exact: true }).waitFor();
 	assert.equal(await page.getByRole('heading', { name: 'ChatGPT / Codex', exact: true }).count(), 0);
-	assert.equal(await page.getByLabel('Automatically refresh', { exact: true }).isChecked(), false);
-	await page
-		.getByText('Enable automatic refresh to use status bar widgets. Your widget selections are kept.', { exact: true })
-		.waitFor();
-	assert.equal(await page.getByLabel('Refresh interval in seconds', { exact: true }).count(), 0);
-	await page.getByLabel('Automatically refresh', { exact: true }).check();
-	const refreshInterval = page.getByLabel('Refresh interval in seconds', { exact: true });
-	await refreshInterval.waitFor();
-	assert.equal(await refreshInterval.inputValue(), '60');
-	await refreshInterval.fill('14');
-	await refreshInterval.press('Enter');
-	await page.getByText('Enter a whole number from 15 to 3600 seconds.', { exact: true }).waitFor();
-	await refreshInterval.press('Escape');
-	assert.equal(await refreshInterval.inputValue(), '60');
-	await refreshInterval.fill('30');
-	await refreshInterval.press('Enter');
-	await page.waitForFunction(
-		() => document.querySelector<HTMLInputElement>('[aria-label="Refresh interval in seconds"]')?.value === '30'
+	assert.equal(await page.getByLabel('Automatically refresh', { exact: true }).count(), 0);
+	assert.equal(
+		await page
+			.getByText('Enable automatic refresh to use status bar widgets. Your widget selections are kept.', { exact: true })
+			.count(),
+		0
 	);
-	assert.equal(await refreshInterval.inputValue(), '30');
-	await page.getByLabel('Automatically refresh', { exact: true }).uncheck();
+	assert.equal(await page.getByLabel('Refresh interval in seconds', { exact: true }).count(), 0);
+	assert.equal(await page.getByRole('button', { name: 'Refresh', exact: true }).count(), 0);
 	assert.equal(await page.locator('progress').count(), 0);
-	if (screenshotDirectory) await page.screenshot({ path: join(screenshotDirectory, 'usage.png'), fullPage: true });
-	await page.getByRole('button', { name: 'Refresh', exact: true }).click();
-	await page.getByRole('button', { name: 'Refresh', exact: true }).waitFor();
+	if (screenshotDirectory) await page.screenshot({ path: join(screenshotDirectory, 'usage-empty.png'), fullPage: true });
 	await page.getByRole('button', { name: 'Connection', exact: true }).click();
 	await page.getByRole('button', { name: 'Usage', exact: true }).click();
 	assert.equal(await page.getByText('Connect a provider in Connection to see subscription usage.', { exact: true }).count(), 1);
 	assert.equal(await page.getByText('Reading subscription limits…', { exact: true }).count(), 0);
+	assert.equal(await page.getByRole('button', { name: 'Refresh', exact: true }).count(), 0);
+	assert.equal(await page.getByLabel('Automatically refresh', { exact: true }).count(), 0);
 	// Background snapshots must not shift cards, replace focused drafts, or tick timestamps.
 	const usageState = {
 		data: {
@@ -533,7 +521,7 @@ try {
 				}
 			]
 		},
-		preferences: { autoRefresh: true, intervalSeconds: 30, widgets: { claude: false, openai: false, minimax: false } },
+		preferences: { autoRefresh: false, intervalSeconds: 60, widgets: { claude: false, openai: false, minimax: false } },
 		loading: false,
 		error: null,
 		nextUpdate: '2026-11-07T10:00:30Z'
@@ -541,22 +529,56 @@ try {
 	await emit({ type: 'usage-state', state: usageState });
 	const usageCard = page.locator('article').filter({ has: page.getByRole('heading', { name: 'Claude', exact: true }) });
 	await usageCard.waitFor();
+	const refreshButton = page.getByRole('button', { name: 'Refresh', exact: true });
+	await refreshButton.waitFor();
+	const autoRefresh = page.getByLabel('Automatically refresh', { exact: true });
+	await autoRefresh.waitFor();
+	assert.equal(await autoRefresh.isChecked(), false);
+	assert.equal(await page.getByLabel('Refresh interval in seconds', { exact: true }).count(), 0);
+	await autoRefresh.check();
+	const refreshInterval = page.getByLabel('Refresh interval in seconds', { exact: true });
+	await refreshInterval.waitFor();
+	assert.equal(await refreshInterval.inputValue(), '60');
+	await refreshInterval.fill('14');
+	await refreshInterval.press('Enter');
+	await page.getByText('Enter a whole number from 15 to 3600 seconds.', { exact: true }).waitFor();
+	await refreshInterval.press('Escape');
+	assert.equal(await refreshInterval.inputValue(), '60');
+	await refreshInterval.fill('30');
+	await refreshInterval.press('Enter');
+	await page.waitForFunction(
+		() => document.querySelector<HTMLInputElement>('[aria-label="Refresh interval in seconds"]')?.value === '30'
+	);
+	assert.equal(await refreshInterval.inputValue(), '30');
+	await autoRefresh.uncheck();
+	await page.getByLabel('Refresh interval in seconds', { exact: true }).waitFor({ state: 'detached' });
+	assert.equal(await page.getByLabel('Refresh interval in seconds', { exact: true }).count(), 0);
+	await page
+		.getByText('Enable automatic refresh to use status bar widgets. Your widget selections are kept.', { exact: true })
+		.waitFor();
+	await autoRefresh.check();
+	await refreshInterval.waitFor();
+	if (screenshotDirectory) await page.screenshot({ path: join(screenshotDirectory, 'usage.png'), fullPage: true });
 	const lastData = usageCard.getByText(/^Last data:/);
 	const timestamp = await lastData.textContent();
 	const widget = usageCard.getByLabel('Show Claude limits in status bar');
 	const widgetBounds = await widget.boundingBox();
 	const timestampBounds = await lastData.boundingBox();
 	assert.ok(widgetBounds!.y > timestampBounds!.y);
+	const syncedUsageState = {
+		...usageState,
+		preferences: { ...usageState.preferences, autoRefresh: true, intervalSeconds: 30 }
+	};
 	await refreshInterval.fill('47');
 	const cardBounds = await usageCard.boundingBox();
 	for (const loading of [true, false, true, false]) {
 		await emit({
 			type: 'usage-state',
 			state: {
-				...usageState,
+				...syncedUsageState,
 				loading,
-				nextUpdate: loading ? null : usageState.nextUpdate,
-				data: { providers: [{ ...usageState.data.providers[0], checkedAt: '2026-11-07T10:00:01Z' }] }
+				nextUpdate: loading ? null : syncedUsageState.nextUpdate,
+				data: { providers: [{ ...syncedUsageState.data.providers[0], checkedAt: '2026-11-07T10:00:01Z' }] }
 			}
 		});
 		assert.equal(await refreshInterval.inputValue(), '47');
