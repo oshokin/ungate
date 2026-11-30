@@ -2,7 +2,9 @@ name: CI
 on:
   push:
     branches: [main]
+    tags: ['v*']
   pull_request:
+  workflow_dispatch:
 permissions:
   contents: read
 concurrency:
@@ -19,9 +21,11 @@ jobs:
     timeout-minutes: 20
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
       - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
         with:
-          node-version: 24
+          node-version-file: .nvmrc
       - name: Install pnpm
         run: npm install --global pnpm@10.33.1
       - name: Install dependencies
@@ -32,13 +36,59 @@ jobs:
       - name: Install Chromium
         if: runner.os != 'Linux'
         run: pnpm --filter @ungate/scripts exec playwright install chromium
-      - name: Build, test, and package
+      - name: Validate release version
+        if: startsWith(github.ref, 'refs/tags/')
+        env:
+          RELEASE_TAG: ${{ github.ref_name }}
+        run: node -e "const p = require('./apps/extension/package.json'); if (process.env.RELEASE_TAG !== 'v' + p.version) process.exit(1)"
+      - name: Build and test
+        if: runner.os != 'Linux'
+        run: pnpm check
+      - name: Build, test, and verify release package
+        if: runner.os == 'Linux'
         run: pnpm package
+      - name: Write package checksum
+        if: runner.os == 'Linux'
+        working-directory: apps/extension/out
+        run: sha256sum ungate-*.vsix > SHA256SUMS
       - name: Upload VSIX
         uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
         if: runner.os == 'Linux'
         with:
-          name: ungate-vsix
-          path: apps/extension/out/ungate-*.vsix
+          name: ungate-vsix-${{ github.sha }}
+          path: |
+            apps/extension/out/ungate-*.vsix
+            apps/extension/out/SHA256SUMS
           if-no-files-found: error
           retention-days: 7
+
+  release:
+    name: Prepare draft release
+    if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/')
+    needs: build-and-test
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      actions: read
+      contents: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+      RELEASE_TAG: ${{ github.ref_name }}
+      ARTIFACT_NAME: ungate-vsix-${{ github.sha }}
+    steps:
+      - name: Download validated package from this run
+        run: |
+          gh run download "$GITHUB_RUN_ID" \
+            --repo "$GITHUB_REPOSITORY" \
+            --name "$ARTIFACT_NAME" \
+            --dir release-artifact
+      - name: Verify package checksum
+        working-directory: release-artifact
+        run: sha256sum --check SHA256SUMS
+      - name: Create draft release
+        run: |
+          gh release create "$RELEASE_TAG" \
+            --repo "$GITHUB_REPOSITORY" \
+            --verify-tag --draft --generate-notes \
+            release-artifact/ungate-*.vsix \
+            release-artifact/SHA256SUMS

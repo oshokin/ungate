@@ -657,6 +657,25 @@ try {
 		style.setProperty('--vscode-descriptionForeground', '#555555');
 	});
 	assert.equal(await page.locator('body').evaluate((element) => getComputedStyle(element).color), 'rgb(32, 32, 32)');
+	for (const width of [320, 420, 580, 581, 960]) {
+		await page.setViewportSize({ width, height: 820 });
+		const compact = width <= 580;
+		assert.equal(await page.locator('.ug-header-action').first().isVisible(), !compact);
+		const navigation = await page.getByRole('button', { name: 'Connection', exact: true }).boundingBox();
+		const overflow = await page.getByLabel('More actions', { exact: true }).boundingBox();
+		assert.ok(navigation && overflow);
+		assert.ok(Math.abs(navigation.y + navigation.height / 2 - overflow.y - overflow.height / 2) < 2);
+		await page.getByLabel('More actions', { exact: true }).click();
+		assert.equal(await page.locator('.ug-compact-action').first().isVisible(), compact);
+		if (compact) {
+			await page.getByRole('button', { name: 'Models', exact: true }).click();
+			assert.equal(actionRequests.at(-1), 'open-cursor-models');
+			await page.getByLabel('More actions', { exact: true }).click();
+			assert.equal(await page.getByRole('button', { name: 'Reload window', exact: true }).isVisible(), true);
+			await page.keyboard.press('Escape');
+		} else await page.keyboard.press('Escape');
+		assert.equal(await page.evaluate(() => document.documentElement.scrollWidth > innerWidth), false);
+	}
 	await page.setViewportSize({ width: 420, height: 820 });
 	assert.equal(await page.evaluate(() => document.documentElement.scrollWidth > innerWidth), false);
 	if (screenshotDirectory) await page.screenshot({ path: join(screenshotDirectory, 'light-narrow.png'), fullPage: true });
@@ -830,6 +849,7 @@ try {
 		const a = luminance(rgb(colors.background)),
 			b = luminance(rgb(colors.foreground));
 		assert.ok((Math.max(a, b) + 0.05) / (Math.min(a, b) + 0.05) >= 4.5, `Logs contrast in ${name}`);
+		await page.getByLabel('More actions', { exact: true }).click();
 		await page.getByRole('button', { name: 'Reload window', exact: true }).click();
 		const themeToast = page.locator('.ug-toast');
 		await themeToast.waitFor();

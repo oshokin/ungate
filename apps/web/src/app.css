@@ -116,6 +116,18 @@ button:disabled {
 	gap: 8px;
 	flex-wrap: wrap;
 }
+.ug-header,
+.ug-header > .ug-tabs,
+.ug-header > .ug-toolbar {
+	flex-wrap: nowrap;
+}
+.ug-header > .ug-toolbar {
+	margin-left: auto;
+	flex-shrink: 0;
+}
+.ug-menu-item.ug-compact-action {
+	display: none;
+}
 .ug-toolbar.ug-end {
 	justify-self: end;
 	justify-content: flex-end;
@@ -727,19 +739,14 @@ body.vscode-high-contrast-light .ug-border {
 }
 @media (max-width: 580px) {
 	.ug-header {
-		padding: 0 12px 8px;
+		padding: 0 12px;
 		gap: 0;
-		display: grid;
-		grid-template-columns: minmax(0, 1fr);
 	}
-	.ug-tabs {
-		grid-column: 1;
-		grid-row: 1;
+	.ug-header-action {
+		display: none;
 	}
-	.ug-header > .ug-toolbar {
-		grid-column: 1;
-		grid-row: 2;
-		justify-content: flex-end;
+	.ug-menu-item.ug-compact-action {
+		display: flex;
 	}
 	.ug-tab {
 		padding: 0 8px;
