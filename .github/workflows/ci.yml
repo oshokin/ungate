@@ -44,6 +44,8 @@ jobs:
       - name: Build and test
         if: runner.os != 'Linux'
         run: pnpm check
+      - name: Validate changelog release notes
+        run: node scripts/release-notes.mjs
       - name: Build, test, and verify release package
         if: runner.os == 'Linux'
         run: pnpm package
@@ -64,7 +66,7 @@ jobs:
 
   release:
     name: Prepare draft release
-    if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/')
+    if: (github.event_name == 'push' || github.event_name == 'workflow_dispatch') && (github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/'))
     needs: build-and-test
     runs-on: ubuntu-latest
     timeout-minutes: 5
@@ -73,9 +75,16 @@ jobs:
       contents: write
     env:
       GH_TOKEN: ${{ github.token }}
-      RELEASE_TAG: ${{ github.ref_name }}
       ARTIFACT_NAME: ungate-vsix-${{ github.sha }}
     steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
+        with:
+          node-version-file: .nvmrc
+      - name: Extract release notes from changelog
+        run: node scripts/release-notes.mjs release-notes.md
       - name: Download validated package from this run
         run: |
           gh run download "$GITHUB_RUN_ID" \
@@ -85,10 +94,35 @@ jobs:
       - name: Verify package checksum
         working-directory: release-artifact
         run: sha256sum --check SHA256SUMS
-      - name: Create draft release
+      - name: Create draft release if this version is not released
         run: |
+          set -euo pipefail
+          packages=(release-artifact/ungate-*.vsix)
+          test "${#packages[@]}" -eq 1
+          version=$(basename "${packages[0]}" .vsix)
+          manifest_version=$(node -p "require('./apps/extension/package.json').version")
+          test "${version#ungate-}" = "$manifest_version"
+          RELEASE_TAG="v$manifest_version"
+          if [[ "$GITHUB_REF" == refs/tags/* && "$GITHUB_REF_NAME" != "$RELEASE_TAG" ]]; then
+            echo "Tag does not match the validated package version" >&2
+            exit 1
+          fi
+          # Include drafts and paginate; API errors must fail, never mean 'absent'.
+          existing=$(gh api --paginate "repos/$GITHUB_REPOSITORY/releases?per_page=100" \
+            --jq ".[] | select(.tag_name == \"$RELEASE_TAG\") | .html_url")
+          if [[ -n "$existing" ]]; then
+            echo "Release already exists; leaving it unchanged: $existing" >> "$GITHUB_STEP_SUMMARY"
+            exit 0
+          fi
+          # Never attach this run's package to a tag pointing at another commit.
+          tags=$(gh api --paginate "repos/$GITHUB_REPOSITORY/git/matching-refs/tags/$RELEASE_TAG" \
+            --jq ".[] | select(.ref == \"refs/tags/$RELEASE_TAG\") | .ref")
+          if [[ -n "$tags" ]]; then
+            target=$(gh api "repos/$GITHUB_REPOSITORY/commits/$RELEASE_TAG" --jq .sha)
+            test "$target" = "$GITHUB_SHA"
+          fi
           gh release create "$RELEASE_TAG" \
             --repo "$GITHUB_REPOSITORY" \
-            --verify-tag --draft --generate-notes \
+            --target "$GITHUB_SHA" --draft --notes-file release-notes.md \
             release-artifact/ungate-*.vsix \
             release-artifact/SHA256SUMS
