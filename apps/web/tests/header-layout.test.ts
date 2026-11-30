@@ -21,10 +21,14 @@ describe('responsive dashboard header contract', () => {
 	});
 
 	it('preserves command handlers and busy protection in overflow', () => {
-		for (const command of ['open-cursor-models', 'reload-window']) {
-			expect(actions).toContain(
-				`class="ug-menu-item ug-compact-action"\n\t\t\t\tdisabled={!!store.busy}\n\t\t\t\tonclick={() => performAction('${command}')}`
-			);
+		for (const source of [actions.replace(/\r\n/g, '\n'), actions.replace(/\r?\n/g, '\r\n')]) {
+			const buttons = source.match(/<button\b[^>]*class="ug-menu-item ug-compact-action"[\s\S]*?<\/button>/g) ?? [];
+			expect(buttons).toHaveLength(2);
+			for (const command of ['open-cursor-models', 'reload-window']) {
+				const button = buttons.find((value) => value.includes(`performAction('${command}')`));
+				expect(button).toBeDefined();
+				expect(button).toContain('disabled={!!store.busy}');
+			}
 		}
 	});
 });
