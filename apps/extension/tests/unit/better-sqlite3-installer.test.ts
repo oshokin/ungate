@@ -61,7 +61,7 @@ describe('BetterSqlite3Installer', () => {
 		existsSyncMock.mockReset();
 		existsSyncMock.mockReturnValue(true);
 		readFileSyncMock.mockReset();
-		readFileSyncMock.mockReturnValue(JSON.stringify({ version: '13.0.3' }));
+		readFileSyncMock.mockReturnValue(JSON.stringify({ version: '13.2.0' }));
 		realpathSyncMock.mockClear();
 		isApiStartSuppressedMock.mockReset();
 		isApiStartSuppressedMock.mockReturnValue(false);
@@ -110,14 +110,14 @@ describe('BetterSqlite3Installer', () => {
 		const expectedBinding = path.join(apiDir, 'node_modules', 'better-sqlite3', 'prebuilds', 'linux-x64.node');
 
 		expect(execArgs?.[1]).toContain(JSON.stringify(expectedBinding));
-		expect(onLog).toHaveBeenCalledWith('info', '[sqlite] better-sqlite3 13.0.3 bundled prebuild is ready');
+		expect(onLog).toHaveBeenCalledWith('info', '[sqlite] better-sqlite3 13.2.0 bundled prebuild is ready');
 	});
 
 	it('rejects a package version that does not match the bundled runtime contract', async () => {
 		readFileSyncMock.mockReturnValue(JSON.stringify({ version: '13.0.2' }));
 
 		await expect(BetterSqlite3Installer.ensureInstalled(apiDir, process.execPath, { onLog: vi.fn() })).rejects.toThrow(
-			'Expected better-sqlite3 13.0.3, but the bundle contains 13.0.2'
+			'Expected better-sqlite3 13.2.0, but the bundle contains 13.0.2'
 		);
 	});
 

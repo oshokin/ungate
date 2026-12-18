@@ -86,7 +86,7 @@ Local administration:
 
 **Streaming (`src/streaming/`):**
 
-- `openai-stream-handler.ts` — Claude SSE to OpenAI chat chunks. Tool names are not renamed. `ToolNormalizer` may rewrite the arguments of a completed call. The `reverseToolMapping` lookup stays, and production always passes `{}`
+- `openai-stream-handler.ts` — Claude SSE to OpenAI chat chunks. Tool names are not renamed. Before `ToolNormalizer` rewrites a completed call, `ToolArgumentCoercer` converts quoted scalars and JSON strings to the types in that tool's `input_schema`, keyed by the name Cursor sent. Values that do not convert cleanly are left unchanged. The `reverseToolMapping` lookup stays, and production always passes `{}`
 - `minimax-stream-handler.ts` — MiniMax streaming with `<think>`/`</think>` tag parsing (split tags across chunks via `pendingTag` state)
 
 **Codex responses (`src/proxy/responses-stream-mapper/`):**
@@ -145,7 +145,7 @@ User entry point. Manages the API server and tunnel lifecycle.
 
 - cloudflared: verified standalone download to `~/.ungate/bin/`. It is not part of the tsup bundle
 - Every standalone download goes through `utils/verified-artifact.ts`: one pinned upstream URL plus a SHA-256 allowlist per platform/arch. Bytes are hashed while streaming into a staging directory and compared with `timingSafeEqual`; nothing is copied, chmod-ed or executed before the digest matches, and staging is deleted on failure
-- better-sqlite3 13.0.3 ships N-API prebuilds inside its npm package for x64/arm64 on glibc Linux, musl Linux, macOS and Windows. Packaging includes all eight prebuilds; startup selects the target using the spawned Node runtime's platform/libc/arch and load-tests it. Discovery requires standalone Node >=22 with Node-API >=10 (22.14+), not a Node module-ABI allowlist. `node-runtime-settings.ts` reads only the machine/global path and validates file-picker selections; never honor workspace executable paths. The picker may start an absent API, but must not restart a live shared service. Unsupported tuples fail closed without downloading or compiling native code
+- better-sqlite3 13.2.0 ships N-API prebuilds inside its npm package for x64/arm64 on glibc Linux, musl Linux, macOS and Windows. Packaging includes all eight prebuilds; startup selects the target using the spawned Node runtime's platform/libc/arch and load-tests it. Discovery requires standalone Node >=22 with Node-API >=10 (22.14+), not a Node module-ABI allowlist. `node-runtime-settings.ts` reads only the machine/global path and validates file-picker selections; never honor workspace executable paths. The picker may start an absent API, but must not restart a live shared service. Unsupported tuples fail closed without downloading or compiling native code
 - cloudflared 2026.8.2 remains a standalone verified download. Its managed binary carries a `<binary>.sha256` stamp in `~/.ungate/bin/`; an unstamped or mismatched binary is never executed
 - There is no manual native-binary drop-in override
 

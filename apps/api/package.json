@@ -17,30 +17,30 @@
 		"db:migrate": "drizzle-kit migrate"
 	},
 	"dependencies": {
-		"@fastify/cors": "~11.3.1",
+		"@fastify/cors": "~11.4.3",
 		"@ungate/shared": "workspace:*",
-		"better-sqlite3": "13.0.3",
+		"better-sqlite3": "13.2.0",
 		"date-fns": "~4.4.0",
 		"drizzle-orm": "~0.45.4",
-		"fastify": "~5.12.7",
+		"fastify": "~5.12.10",
 		"lodash-es": "~4.18.1",
 		"source-map-support": "~0.5.21",
-		"tslib": "~2.8.1",
+		"tslib": "~2.9.1",
 		"zod": "~4.6.7"
 	},
 	"devDependencies": {
 		"@types/better-sqlite3": "~9.6.0",
 		"@types/lodash-es": "~4.17.12",
-		"@types/node": "~24.19.2",
+		"@types/node": "~24.19.5",
 		"@ungate/dev-kit": "workspace:*",
-		"@vitest/coverage-v8": "~5.0.5",
+		"@vitest/coverage-v8": "~5.1.2",
 		"drizzle-kit": "~0.31.11",
 		"esbuild": "~0.28.2",
-		"tsc-alias": "~1.9.9",
+		"tsc-alias": "~1.9.12",
 		"tsc-watch": "~7.2.1",
 		"tsup": "~9.0.0",
 		"typescript": "~6.0.3",
-		"vite": "~8.3.5",
-		"vitest": "~5.0.5"
+		"vite": "~8.4.4",
+		"vitest": "~5.1.2"
 	}
 }

@@ -47,7 +47,12 @@ export class ClaudeChatHandler {
 		}
 
 		const anthropicResponse = await response.json();
-		const openaiResponse = AnthropicToOpenai.convert(anthropicResponse, openaiBody.model, context.reverseToolMapping);
+		const openaiResponse = AnthropicToOpenai.convert(
+			anthropicResponse,
+			openaiBody.model,
+			context.reverseToolMapping,
+			context.toolSchemas
+		);
 		const latencyMs = Date.now() - context.startTime;
 
 		ProxyResponseHeaders.apply(reply, latencyMs);

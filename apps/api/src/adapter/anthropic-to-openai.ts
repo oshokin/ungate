@@ -4,6 +4,7 @@ import { logger } from 'src/utils/logger';
 /** Characters of tool arguments written to the stream diagnostic log. */
 const LOGGED_TOOL_ARGUMENT_CHARS = 200;
 
+import { ToolArgumentCoercer } from '../tools/argument-coercer';
 import { ToolTranslator } from '../tools/translator';
 
 import type { ContentBlock, AnthropicResponse } from '../types';
@@ -39,7 +40,8 @@ export class AnthropicToOpenai {
 	static convert(
 		anthropicResponse: AnthropicResponse,
 		model: string,
-		reverseToolMapping: Record<string, string> = {}
+		reverseToolMapping: Record<string, string> = {},
+		toolSchemas?: Record<string, Record<string, unknown>>
 	): OpenAIChatResponse {
 		let content =
 			anthropicResponse.content
@@ -52,13 +54,18 @@ export class AnthropicToOpenai {
 				.map((block: ContentBlock) => {
 					const id = block.id ?? `call_${Date.now()}`;
 					const name = block.name ?? 'unknown';
+					const cursorName = reverseToolMapping[name] ?? name;
+					const input =
+						block.input !== null && typeof block.input === 'object' && !Array.isArray(block.input)
+							? ToolArgumentCoercer.coerce(cursorName, block.input as Record<string, unknown>, toolSchemas?.[cursorName])
+							: (block.input ?? {});
 
 					return {
 						id,
 						type: 'function' as const,
 						function: {
-							name: reverseToolMapping[name] ?? name,
-							arguments: JSON.stringify(block.input ?? {})
+							name: cursorName,
+							arguments: JSON.stringify(input)
 						}
 					};
 				}) ?? [];

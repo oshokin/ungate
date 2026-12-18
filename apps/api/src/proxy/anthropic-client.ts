@@ -4,6 +4,7 @@ import { OAuth } from '../auth/oauth';
 import { config } from '../config';
 import { ProviderSettings } from '../database/provider-settings';
 import { fetchWithHeaderTimeout } from '../security/outbound-request';
+import { ToolArgumentCoercer } from '../tools/argument-coercer';
 
 import { RequestBuilder } from './request-builder';
 
@@ -11,7 +12,13 @@ import type { RequestSource, AnthropicRequest, AnthropicError } from '../types';
 import type { ProxyResult } from '../types/proxy';
 
 type RequestResult =
-	| { success: true; response: Response; source: RequestSource; reverseToolMapping: Record<string, string> }
+	| {
+			success: true;
+			response: Response;
+			source: RequestSource;
+			reverseToolMapping: Record<string, string>;
+			toolSchemas: Record<string, Record<string, unknown>>;
+	  }
 	| { success: false; error: string; status: number };
 
 async function makeClaudeCodeRequest(
@@ -29,6 +36,8 @@ async function makeClaudeCodeRequest(
 	try {
 		const preparedBody = RequestBuilder.prepareClaudeCodeBody(body, endpoint);
 		const reverseToolMapping: Record<string, string> = {};
+		// Tool names are forwarded unchanged, so the schema key is the name Cursor sent.
+		const toolSchemas = ToolArgumentCoercer.collectSchemas(preparedBody.tools);
 
 		const url = `${config.anthropic.apiUrl}${endpoint}?beta=true`;
 
@@ -72,7 +81,7 @@ async function makeClaudeCodeRequest(
 
 					logger.log(`Retry after refresh: ${retryResponse.status}`);
 
-					return { success: true, response: retryResponse, source: 'claude', reverseToolMapping };
+					return { success: true, response: retryResponse, source: 'claude', reverseToolMapping, toolSchemas };
 				}
 			}
 
@@ -108,7 +117,7 @@ async function makeClaudeCodeRequest(
 			return { success: false, error: errorMessage || 'Bad request', status: 400 };
 		}
 
-		return { success: true, response, source: 'claude', reverseToolMapping };
+		return { success: true, response, source: 'claude', reverseToolMapping, toolSchemas };
 	} catch (error) {
 		logger.error('Claude Code OAuth request failed');
 
@@ -159,6 +168,7 @@ export async function proxyRequest(
 				source: claudeResult.source,
 				startTime,
 				reverseToolMapping: claudeResult.reverseToolMapping,
+				toolSchemas: claudeResult.toolSchemas,
 				inputTokens,
 				outputTokens
 			}

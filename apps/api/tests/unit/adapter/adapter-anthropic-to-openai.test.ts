@@ -77,6 +77,46 @@ describe('anthropic-to-openai', () => {
 		});
 	});
 
+	it('coerces quoted non-streaming tool arguments using the Cursor tool name', () => {
+		const converted = AnthropicToOpenai.convert(
+			{
+				id: 'msg_coerce',
+				type: 'message',
+				role: 'assistant',
+				model: 'claude',
+				stop_reason: 'tool_use',
+				stop_sequence: null,
+				content: [
+					{
+						type: 'tool_use',
+						id: 't1',
+						name: 'Shell',
+						input: { command: 'ssh host', block_until_ms: '120000', request_smart_mode_approval: 'true' }
+					}
+				],
+				usage: { input_tokens: 1, output_tokens: 1 }
+			},
+			'claude',
+			{},
+			{
+				Shell: {
+					type: 'object',
+					properties: {
+						command: { type: 'string' },
+						block_until_ms: { type: 'number' },
+						request_smart_mode_approval: { type: 'boolean' }
+					}
+				}
+			}
+		);
+
+		expect(JSON.parse(converted.choices[0].message.tool_calls?.[0].function.arguments ?? '{}')).toEqual({
+			command: 'ssh host',
+			block_until_ms: 120000,
+			request_smart_mode_approval: true
+		});
+	});
+
 	it('emits stream start and text chunk', () => {
 		const start = AnthropicToOpenai.streamStart('id1', 'model1');
 		const parsedStart = parseSseChunk(start);

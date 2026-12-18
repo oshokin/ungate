@@ -17,11 +17,11 @@
 		"cloudflared": "~0.7.3"
 	},
 	"devDependencies": {
-		"@types/node": "~24.19.2",
+		"@types/node": "~24.19.5",
 		"@types/yauzl": "^3.4.0",
 		"@ungate/dev-kit": "workspace:*",
-		"playwright": "1.64.1",
-		"tsx": "~4.23.15",
+		"playwright": "1.66.1",
+		"tsx": "~4.23.16",
 		"typescript": "~6.0.3",
 		"yauzl": "3.4.0"
 	}

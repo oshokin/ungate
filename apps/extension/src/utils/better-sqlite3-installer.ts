@@ -13,7 +13,7 @@ import {
 
 const execFile = promisify(cp.execFile);
 /** better-sqlite3 version whose prebuilds are shipped inside the extension. */
-const BUNDLED_VERSION = '13.0.3';
+const BUNDLED_VERSION = '13.2.0';
 /** Platforms that have a packaged better-sqlite3 prebuild. */
 const SUPPORTED_PLATFORMS = new Set(['darwin', 'linux', 'win32']);
 /** CPU architectures that have a packaged better-sqlite3 prebuild. */

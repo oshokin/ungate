@@ -2,6 +2,7 @@ import { OPENAI_API_VERSION } from '@ungate/shared';
 import { logger } from 'src/utils/logger';
 
 import { AnthropicToOpenai } from '../adapter/anthropic-to-openai';
+import { ToolArgumentCoercer } from '../tools/argument-coercer';
 import { ToolNormalizer } from '../tools/normalizer';
 import { type ToolUseBlock, type StreamResult, type RequestContext } from '../types/proxy';
 
@@ -178,8 +179,16 @@ export class OpenAIStreamHandler {
 									name: currentToolCall.name,
 									input: parsedArgs
 								};
+								const schema = context.toolSchemas?.[currentToolCall.name];
+								const coerced: ToolUseBlock =
+									parsedArgs !== null && typeof parsedArgs === 'object' && !Array.isArray(parsedArgs)
+										? {
+												...toolUse,
+												input: ToolArgumentCoercer.coerce(currentToolCall.name, parsedArgs, schema)
+											}
+										: toolUse;
 
-								const normalized = ToolNormalizer.normalize(toolUse);
+								const normalized = ToolNormalizer.normalize(coerced);
 								if (ToolNormalizer.hasChanged(toolUse, normalized)) {
 									finalJson = JSON.stringify(normalized.input);
 								}

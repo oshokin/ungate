@@ -17,31 +17,31 @@
 		"clean": "node -e \"require('node:fs').rmSync('lib',{recursive:true,force:true})\""
 	},
 	"dependencies": {
-		"tslib": "~2.8.1"
+		"tslib": "~2.9.1"
 	},
 	"devDependencies": {
-		"@html-eslint/eslint-plugin": "~0.67.0",
+		"@html-eslint/eslint-plugin": "~0.70.0",
 		"@stylistic/eslint-plugin": "~5.10.0",
-		"@tanstack/eslint-plugin-query": "~5.105.0",
-		"@types/node": "24.19.2",
-		"@typescript-eslint/parser": "~8.72.0",
+		"@tanstack/eslint-plugin-query": "~5.108.9",
+		"@types/node": "24.19.5",
+		"@typescript-eslint/parser": "~8.76.0",
 		"@vitest/eslint-plugin": "~1.6.28",
-		"eslint": "~10.13.0",
-		"eslint-config-prettier": "~10.1.8",
-		"eslint-import-resolver-typescript": "~4.4.5",
-		"eslint-plugin-import-x": "~4.17.1",
+		"eslint": "~10.17.0",
+		"eslint-config-prettier": "~10.2.0",
+		"eslint-import-resolver-typescript": "~4.4.6",
+		"eslint-plugin-import-x": "~4.20.3",
 		"eslint-plugin-prettier": "~5.5.7",
 		"eslint-plugin-simple-import-sort": "~14.0.0",
 		"eslint-plugin-sort-class-members": "~1.22.1",
-		"eslint-plugin-svelte": "~3.23.1",
-		"globals": "~17.13.0",
-		"prettier": "~3.9.10",
-		"prettier-plugin-svelte": "~4.1.1",
+		"eslint-plugin-svelte": "~3.24.1",
+		"globals": "~17.15.0",
+		"prettier": "~3.10.3",
+		"prettier-plugin-svelte": "~4.2.0",
 		"prettier-plugin-tailwindcss": "~0.8.1",
 		"reflect-metadata": "~0.2.2",
-		"svelte-eslint-parser": "~1.10.0",
+		"svelte-eslint-parser": "~1.13.0",
 		"typescript": "~6.0.3",
-		"typescript-eslint": "~8.72.0",
-		"vitest": "~5.0.5"
+		"typescript-eslint": "~8.76.0",
+		"vitest": "~5.1.2"
 	}
 }
