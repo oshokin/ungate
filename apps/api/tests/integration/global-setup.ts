@@ -1,24 +1,18 @@
-import { mkdirSync, rmSync } from 'node:fs';
-import { dirname, join } from 'node:path';
+import { mkdtempSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 
-import { UNGATE_DIR } from '@ungate/shared';
-
-const TEST_DB_PATH = join(process.env.HOME ?? '', UNGATE_DIR, 'ungate-test.db');
 const KEEP_DB_AFTER_TESTS = process.env.UNGATE_KEEP_TEST_DB === '1';
 
-function removeTestDb(): void {
-	rmSync(TEST_DB_PATH, { force: true });
-}
-
 export default function globalSetup() {
-	process.env.DB_PATH = TEST_DB_PATH;
+	const directory = mkdtempSync(join(tmpdir(), 'ungate-integration-'));
+	process.env.UNGATE_INTEGRATION_TEST_DIR = directory;
+	process.env.DB_PATH = join(directory, 'ungate-test.db');
 	process.env.NODE_ENV = 'test';
-	mkdirSync(dirname(TEST_DB_PATH), { recursive: true });
-	removeTestDb();
 
 	return () => {
 		if (!KEEP_DB_AFTER_TESTS) {
-			removeTestDb();
+			rmSync(directory, { recursive: true, force: true });
 		}
 	};
 }

@@ -45,14 +45,14 @@ function closeMenu(event: MouseEvent | KeyboardEvent): void {
 	class="ug-toolbar"
 	aria-label="Ungate actions">
 	<button
-		class="ug-button ug-quiet"
+		class="ug-button ug-quiet ug-header-action"
 		disabled={!!store.busy}
 		onclick={() => performAction('open-cursor-models')}
 		title="Open Cursor Models">
 		<IconList class="size-4" /><span>Models</span>
 	</button>
 	<button
-		class="ug-button ug-quiet"
+		class="ug-button ug-quiet ug-header-action"
 		disabled={!!store.busy}
 		onclick={() => performAction('reload-window')}
 		title="Reload this window; shared services keep running"
@@ -67,6 +67,14 @@ function closeMenu(event: MouseEvent | KeyboardEvent): void {
 			aria-label="More actions"
 			title="More actions">•••</summary>
 		<div class="ug-menu">
+			<button
+				class="ug-menu-item ug-compact-action"
+				disabled={!!store.busy}
+				onclick={() => performAction('open-cursor-models')}>Models</button>
+			<button
+				class="ug-menu-item ug-compact-action"
+				disabled={!!store.busy}
+				onclick={() => performAction('reload-window')}>Reload window</button>
 			<button
 				class="ug-menu-item"
 				onclick={() =>
