@@ -14,6 +14,7 @@ export function build(): void {
 }
 
 export function check(): void {
+	runNode(['--test', 'scripts/publish-release.test.mjs']);
 	build();
 	for (const name of ['@ungate/dev-kit', '@ungate/shared', '@ungate/api', 'ungate'])
 		runPnpm(['--filter', name, 'exec', 'tsc', '--noEmit', '-p', 'tsconfig.json']);

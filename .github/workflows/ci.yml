@@ -70,6 +70,9 @@ jobs:
     needs: build-and-test
     runs-on: ubuntu-latest
     timeout-minutes: 5
+    concurrency:
+      group: publish-release
+      cancel-in-progress: false
     permissions:
       actions: read
       contents: write
@@ -94,40 +97,5 @@ jobs:
       - name: Verify package checksum
         working-directory: release-artifact
         run: sha256sum --check SHA256SUMS
-      - name: Publish release if this version does not exist
-        run: |
-          set -euo pipefail
-          packages=(release-artifact/ungate-*.vsix)
-          test "${#packages[@]}" -eq 1
-          version=$(basename "${packages[0]}" .vsix)
-          manifest_version=$(node -p "require('./apps/extension/package.json').version")
-          test "${version#ungate-}" = "$manifest_version"
-          RELEASE_TAG="v$manifest_version"
-          if [[ "$GITHUB_REF" == refs/tags/* && "$GITHUB_REF_NAME" != "$RELEASE_TAG" ]]; then
-            echo "Tag does not match the validated package version" >&2
-            exit 1
-          fi
-          # Include drafts and paginate; API errors must fail, never mean 'absent'.
-          existing=$(gh api --paginate "repos/$GITHUB_REPOSITORY/releases?per_page=100" \
-            --jq ".[] | select(.tag_name == \"$RELEASE_TAG\") | .draft")
-          if [[ -n "$existing" ]]; then
-            if [[ "$existing" == true ]]; then
-              gh release edit "$RELEASE_TAG" --repo "$GITHUB_REPOSITORY" --draft=false
-              echo "Published existing draft $RELEASE_TAG without replacing its assets." >> "$GITHUB_STEP_SUMMARY"
-            else
-              echo "Release $RELEASE_TAG is already published; leaving it unchanged." >> "$GITHUB_STEP_SUMMARY"
-            fi
-            exit 0
-          fi
-          # Never attach this run's package to a tag pointing at another commit.
-          tags=$(gh api --paginate "repos/$GITHUB_REPOSITORY/git/matching-refs/tags/$RELEASE_TAG" \
-            --jq ".[] | select(.ref == \"refs/tags/$RELEASE_TAG\") | .ref")
-          if [[ -n "$tags" ]]; then
-            target=$(gh api "repos/$GITHUB_REPOSITORY/commits/$RELEASE_TAG" --jq .sha)
-            test "$target" = "$GITHUB_SHA"
-          fi
-          gh release create "$RELEASE_TAG" \
-            --repo "$GITHUB_REPOSITORY" \
-            --target "$GITHUB_SHA" --notes-file release-notes.md \
-            release-artifact/ungate-*.vsix \
-            release-artifact/SHA256SUMS
+      - name: Synchronize version tag and release
+        run: node scripts/publish-release.mjs
