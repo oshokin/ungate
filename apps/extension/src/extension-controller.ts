@@ -108,13 +108,13 @@ export class ExtensionController {
 			this.context.subscriptions.push(item);
 		}
 		this.usage = new UsageController(
-			async (refresh, signal) => {
+			async (refresh, signal, force) => {
 				if (!this.currentPort || this.lastApiStatus !== 'running') throw new Error('Compatible local API is not available.');
 				const service = describeService(await readApiHealth(this.currentPort, signal), apiArtifactDigest(this.context));
 				this.publishServiceState(service);
 				if (service.status !== 'ready') throw new Error(service.message ?? 'Incompatible Ungate API');
 
-				return readSubscriptionUsage(this.currentPort, refresh, signal);
+				return readSubscriptionUsage(this.currentPort, refresh, signal, force);
 			},
 			() => this.isLeaderWindow(),
 			(state) => {

@@ -50,7 +50,7 @@ export class DashboardApiBridge {
 						throw new Error('Invalid usage preferences');
 					await this.usage.savePreferences(patch);
 				}
-				const state = path === '/usage/preferences' ? null : await this.usage.load(method === 'POST');
+				const state = path === '/usage/preferences' ? null : await this.usage.load(method === 'POST', method === 'POST');
 				if (state?.error) throw new Error(state.error);
 				const result = path === '/usage/preferences' ? this.usage.state.preferences : state?.data;
 				this.send({ type: 'api-response', id, status: 200, body: result });

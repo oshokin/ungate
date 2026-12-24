@@ -30,7 +30,7 @@ export class UsageController {
 	private disposed = false;
 	private failures = 0;
 	constructor(
-		private readonly read: (refresh: boolean, signal: AbortSignal) => Promise<SubscriptionUsage>,
+		private readonly read: (refresh: boolean, signal: AbortSignal, force?: boolean) => Promise<SubscriptionUsage>,
 		private readonly leader: () => boolean,
 		private readonly publish: (state: UsageState) => void
 	) {}
@@ -48,7 +48,7 @@ export class UsageController {
 		this.configure();
 	}
 
-	load(refresh = false): Promise<UsageState> {
+	load(refresh = false, force = false): Promise<UsageState> {
 		if (this.disposed) return Promise.resolve(this.state);
 		if (this.flight) return this.flight;
 		if (this.timer) clearTimeout(this.timer);
@@ -58,7 +58,7 @@ export class UsageController {
 		this.abort = abort;
 		this.state = { ...this.state, loading: true, error: null, nextUpdate: null };
 		this.publish(this.state);
-		const flight = this.read(refresh, abort.signal)
+		const flight = this.read(refresh, abort.signal, force)
 			.then((data) => {
 				if (generation !== this.generation) return this.state;
 				// Cache-only followers and manual reads must age snapshots against the configured cadence.

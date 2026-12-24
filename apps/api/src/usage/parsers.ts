@@ -115,3 +115,30 @@ export function parseMiniMaxUsage(payload: unknown): UsageWindow[] {
 
 	return windows;
 }
+
+/** Endpoint omissions are partial updates; explicit nulls retire previously reported limits. */
+export function mergeUsageWindows(
+	provider: string,
+	payload: unknown,
+	previous: UsageWindow[],
+	updates: UsageWindow[]
+): UsageWindow[] {
+	// MiniMax reports a complete model list, unlike the OAuth providers' partial window objects.
+	if (provider === 'minimax') return updates;
+	const data = record(payload);
+	const cleared = new Set<string>();
+	for (const window of previous) {
+		const [pool, name] = window.id.split('.');
+		const raw = name ? record(data[pool])[name] : data[pool];
+		if (
+			raw === null ||
+			(name && data[pool] === null) ||
+			record(raw)[provider === 'claude' ? 'utilization' : 'used_percent'] === null
+		)
+			cleared.add(window.id);
+	}
+	const windows = new Map(previous.filter((window) => !cleared.has(window.id)).map((window) => [window.id, window]));
+	for (const window of updates) windows.set(window.id, window);
+
+	return [...windows.values()];
+}

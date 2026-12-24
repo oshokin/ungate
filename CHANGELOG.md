@@ -10,6 +10,8 @@
 - Forward explicit Claude stream errors without releasing pending tools or reporting successful completion.
 - Retain still-valid Claude credentials after transient proactive-refresh failures, without reusing rejected, expired, logged-out or replaced credentials.
 - Reject browser-origin and forwarding/proxy-marked administration requests while preserving local capability authentication, preflight, and provider tunnel traffic.
+- Preserve omitted Claude/Codex subscription windows while clearing explicitly null limits; keep paid overage outside plan usage.
+- Let explicit dashboard usage refresh bypass the automatic cache/retry throttle while deduplicating in-flight requests; recheck all account identities after slow provider refreshes to prevent displaying logged-out account data.
 
 ## 1.7.17 - 2026-11-28
 

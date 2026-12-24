@@ -13,6 +13,15 @@ afterEach(() => {
 });
 
 describe('usage shared formatting and controller', () => {
+	it('forwards force only for an explicit manual refresh', async () => {
+		const read = vi.fn(() => Promise.resolve({ providers: [] }));
+		const controller = new UsageController(read, () => true, vi.fn());
+		await controller.load(true);
+		expect(read).toHaveBeenLastCalledWith(true, expect.any(AbortSignal), false);
+		await controller.load(true, true);
+		expect(read).toHaveBeenLastCalledWith(true, expect.any(AbortSignal), true);
+		controller.dispose();
+	});
 	it.each([
 		[120, 60_000, false, false],
 		[120, 120_000, false, true],

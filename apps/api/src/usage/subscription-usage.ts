@@ -5,7 +5,7 @@ import { OpenAIOAuthService } from '../auth/openai';
 import { ProviderSettings } from '../database/provider-settings';
 import { PROVIDER_READ_TIMEOUT_MS } from '../security/outbound-request';
 
-import { parseClaudeUsage, parseMiniMaxUsage, parseOpenAiUsage } from './parsers';
+import { mergeUsageWindows, parseClaudeUsage, parseMiniMaxUsage, parseOpenAiUsage } from './parsers';
 
 import type { ModelMappingProvider, ProviderUsage, SubscriptionUsage } from '@ungate/shared';
 
@@ -40,22 +40,26 @@ export class SubscriptionUsageService {
 	private readonly cache = new Map<ModelMappingProvider, CacheEntry>();
 	private readonly flights = new Map<string, Promise<ProviderUsage>>();
 
-	async read(refresh = false): Promise<SubscriptionUsage> {
+	async read(refresh = false, force = false): Promise<SubscriptionUsage> {
+		const providers = ['claude', 'openai', 'minimax'] as const;
+		if (refresh) await Promise.all(providers.map((provider) => this.readProvider(provider, true, force)));
+
+		// Recheck every identity after the slowest provider finishes: another account may
+		// have logged out or changed after its own (faster) request completed.
 		return {
-			providers: await Promise.all(
-				(['claude', 'openai', 'minimax'] as const).map((provider) => this.readProvider(provider, refresh))
-			)
+			providers: await Promise.all(providers.map((provider) => this.readProvider(provider, false)))
 		};
 	}
 
-	private readProvider(provider: ModelMappingProvider, refresh: boolean): Promise<ProviderUsage> {
+	private readProvider(provider: ModelMappingProvider, refresh: boolean, force = false): Promise<ProviderUsage> {
 		const credentials = ProviderSettings.get(provider);
 		const identity = credentialIdentity(credentials);
 		const previous = this.cache.get(provider);
 		if (previous?.identity !== identity) this.cache.delete(provider);
 		// The extension owns age-based freshness using its configured refresh cadence.
 		// Here stale only records a failed provider refresh retaining earlier data.
-		if (previous?.identity === identity && (!refresh || previous.expiresAt > Date.now())) return Promise.resolve(previous.result);
+		if (previous?.identity === identity && (!refresh || (!force && previous.expiresAt > Date.now())))
+			return Promise.resolve(previous.result);
 		if (!refresh)
 			return Promise.resolve({
 				provider,
@@ -190,7 +194,7 @@ export class SubscriptionUsageService {
 				reader.releaseLock();
 			}
 			const payload: unknown = JSON.parse(Buffer.concat(chunks).toString('utf8'));
-			const windows = definition.parse(payload);
+			const windows = mergeUsageWindows(provider, payload, previous?.windows ?? [], definition.parse(payload));
 			if (!windows.length)
 				return {
 					...result,
