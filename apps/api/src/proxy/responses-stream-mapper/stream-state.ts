@@ -37,6 +37,7 @@ export interface StreamState {
 	toolCallIndex: number;
 	processedItemIds: Set<string>;
 	pendingFunctionCalls: Map<number, PendingFunctionCallState>;
+	pendingToolResults: StreamProcessResult[];
 	sseKindCounts: Map<string, number>;
 	outputItemTypeAdded: Map<string, number>;
 	outputItemTypeDone: Map<string, number>;
@@ -57,6 +58,7 @@ export class StreamStateFactory {
 			toolCallIndex: 0,
 			processedItemIds: new Set(),
 			pendingFunctionCalls: new Map(),
+			pendingToolResults: [],
 			sseKindCounts: new Map(),
 			outputItemTypeAdded: new Map(),
 			outputItemTypeDone: new Map(),

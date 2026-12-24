@@ -1,5 +1,6 @@
 import { lookup } from 'node:dns/promises';
 
+import cors from '@fastify/cors';
 import { describe, expect, it, vi } from 'vitest';
 
 import { protectAdministration } from 'src/plugins/administration';
@@ -28,6 +29,78 @@ vi.mock('src/auth/openai/openai-oauth-service', () => ({ OpenAIOAuthService: { l
 vi.mock('node:dns/promises', () => ({ lookup: vi.fn().mockResolvedValue([{ address: '8.8.8.8', family: 4 }]) }));
 
 describe('administration boundary (#80)', () => {
+	it('rejects browser and proxy administration requests even with the valid capability', async () => {
+		const app = createTestApp({ apiKey: 'model-key' });
+		await app.register(cors, { origin: '*' });
+		protectAdministration(app, 'admin-key');
+		const handler = vi.fn(() => ({ ok: true }));
+		const paths = ['/settings', '/auth/claude/logout', '/usage/refresh', '/admin/shutdown'];
+		for (const url of paths) app.post(url, handler);
+		app.get('/health', () => ({ ok: true }));
+		app.get('/v1/models', { onRequest: apiKeyAuth(app.config) }, () => ({ data: [] }));
+		const indirectHeaders = [
+			{ Origin: 'https://hostile.example' },
+			{ origin: 'null' },
+			{ origin: 'vscode-webview://dashboard' },
+			{ origin: '' },
+			{ Forwarded: 'for=127.0.0.1' },
+			{ 'X-Forwarded-For': '127.0.0.1' },
+			{ 'x-forwarded-host': 'localhost' },
+			{ 'x-forwarded-proto': 'https' },
+			{ 'x-forwarded-port': '443' },
+			{ 'x-real-ip': '127.0.0.1' },
+			{ 'cf-connecting-ip': '127.0.0.1' },
+			{ 'cf-ray': '' }
+		];
+		try {
+			for (const headers of indirectHeaders) {
+				for (const url of paths) {
+					const response = await app.inject({
+						method: 'POST',
+						url,
+						headers: { authorization: 'Bearer admin-key', ...headers }
+					});
+					expect(response.statusCode, `${url}: ${JSON.stringify(headers)}`).toBe(403);
+				}
+				const health = await app.inject({ url: '/health', headers });
+				expect(health.statusCode).toBe(200);
+				const models = await app.inject({
+					url: '/v1/models',
+					headers: { authorization: 'Bearer model-key', ...headers }
+				});
+				expect(models.statusCode).toBe(200);
+				const missingModels = await app.inject({ url: '/v1/models', headers });
+				expect(missingModels.statusCode).toBe(403);
+			}
+			expect(handler).not.toHaveBeenCalled();
+			for (const url of paths) {
+				const response = await app.inject({
+					method: 'POST',
+					url,
+					headers: { authorization: 'Bearer admin-key', 'content-type': 'application/json' },
+					payload: {}
+				});
+				expect(response.statusCode).toBe(200);
+			}
+			expect(handler).toHaveBeenCalledTimes(paths.length);
+			const preflight = await app.inject({
+				method: 'OPTIONS',
+				url: '/settings',
+				headers: {
+					origin: 'https://hostile.example',
+					'access-control-request-method': 'POST',
+					'access-control-request-headers': 'authorization,content-type',
+					'cf-ray': 'tunnel'
+				}
+			});
+			expect(preflight.statusCode).toBe(204);
+			expect(preflight.headers['access-control-allow-origin']).toBe('*');
+			expect(preflight.headers['access-control-allow-headers']).toBe('authorization,content-type');
+		} finally {
+			await app.close();
+		}
+	});
+
 	it('protects real settings and credential routes before any reads or mutations', async () => {
 		vi.clearAllMocks();
 		vi.mocked(lookup).mockResolvedValue([{ address: '8.8.8.8', family: 4 }] as never);

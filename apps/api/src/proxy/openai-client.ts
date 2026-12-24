@@ -7,11 +7,13 @@ import { OpenAIOAuthService } from '../auth/openai/openai-oauth-service';
 import { config } from '../config';
 import { Settings } from '../database/app-settings';
 import { fetchWithHeaderTimeout } from '../security/outbound-request';
+import { SseKeepalive } from '../streaming/sse-keepalive';
 
 import { ResponsesBodyBuilder } from './responses-input-normalizer/build-body';
 import { ResponsesModelResolver } from './responses-input-normalizer/resolve-model';
 import { ResponsesSseProcessor, StreamDiagnostics, StreamStateFactory } from './responses-stream-mapper';
 import { CompletionAccumulator } from './responses-stream-mapper/completion-accumulator';
+import { StreamChunkMapper } from './responses-stream-mapper/stream-openai-chunks';
 
 import type { OpenAIChatRequest } from '../types/openai';
 import type { RequestContext } from '../types/proxy';
@@ -237,7 +239,9 @@ export class OpenAiClient {
 		let finalized = false;
 		let doneEmitted = false;
 		let cleanupPromise: Promise<void> | undefined;
+		let keepalive: SseKeepalive | undefined;
 		const cleanup = (reason?: unknown) => {
+			keepalive?.stop();
 			cleanupPromise ??= reader
 				.cancel(reason)
 				.catch(() => {})
@@ -250,6 +254,19 @@ export class OpenAiClient {
 		};
 		const encoder = new TextEncoder();
 		const streamBody = new ReadableStream({
+			start(controller) {
+				keepalive = new SseKeepalive(() => {
+					if (cancelled || finalized || state.completed || (controller.desiredSize ?? 0) <= 0) return;
+					const delta: Record<string, unknown> = { content: '' };
+					if (!state.roleSent) {
+						delta.role = 'assistant';
+						state.roleSent = true;
+					}
+					controller.enqueue(encoder.encode(`data: ${JSON.stringify(StreamChunkMapper.chunk(state, delta, null))}\n\n`));
+					keepalive?.touch();
+				});
+				keepalive.start();
+			},
 			async pull(controller) {
 				if (cancelled || finalized) return;
 				try {
@@ -292,7 +309,8 @@ export class OpenAiClient {
 							);
 						}
 					}
-					controller.close();
+					await cleanup();
+					if (!cancelled) controller.close();
 				} catch {
 					finalized = true;
 					if (!cancelled) {
@@ -301,9 +319,11 @@ export class OpenAiClient {
 							if (result.type !== 'done') controller.enqueue(encoder.encode(`data: ${JSON.stringify(result.data)}\n\n`));
 						}
 						if (!doneEmitted) controller.enqueue(encoder.encode('data: [DONE]\n\n'));
-						controller.close();
+						await cleanup();
+						if (!cancelled) controller.close();
 					}
 				} finally {
+					keepalive?.touch();
 					if (finalized) {
 						await cleanup();
 					}

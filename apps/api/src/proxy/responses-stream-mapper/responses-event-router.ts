@@ -224,7 +224,15 @@ export class ResponsesEventRouter {
 		}
 
 		if (item.type === 'function_call' || item.type === 'custom_tool_call') {
-			this.handleDoneToolCall(state, payload, item, results);
+			const roleSent = state.roleSent;
+			// An item can finish before the response subsequently fails. Never expose
+			// executable calls until the whole response has successfully completed.
+			state.roleSent = true;
+			try {
+				this.handleDoneToolCall(state, payload, item, state.pendingToolResults);
+			} finally {
+				state.roleSent = roleSent;
+			}
 		}
 
 		return true;
@@ -244,6 +252,9 @@ export class ResponsesEventRouter {
 			(pending?.callId ?? `call_${state.toolCallIndex}`);
 		const doneName = StreamChunkMapper.toolName(item);
 		const argsStr = StreamChunkMapper.toolArgs(item);
+		if (Buffer.byteLength(argsStr, 'utf8') > state.maxToolArgumentBytes) {
+			throw new Error(`Codex tool arguments exceeded ${state.maxToolArgumentBytes} bytes`);
+		}
 
 		if (pending) {
 			state.pendingFunctionCalls.delete(outputIndex);
@@ -301,6 +312,7 @@ export class ResponsesEventRouter {
 				`ChatGPT Codex stream error: event=${kind} type=${error.type}${error.code ? ` code=${error.code}` : ''} message=${JSON.stringify(error.message)}`
 			);
 			state.pendingFunctionCalls.clear();
+			state.pendingToolResults.length = 0;
 			state.error = error;
 			state.completed = true;
 			state.successfulCompletion = false;
@@ -334,6 +346,13 @@ export class ResponsesEventRouter {
 		state.pendingFunctionCalls.clear();
 		state.completed = true;
 		state.successfulCompletion = kind === 'response.completed' && finish !== 'length';
+		if (state.successfulCompletion) {
+			if (state.pendingToolResults.length && !state.roleSent) {
+				this.pushAssistantChunk(state, results, {});
+			}
+			results.push(...state.pendingToolResults);
+		}
+		state.pendingToolResults.length = 0;
 		const mappedUsage = StreamDiagnostics.mapUsage(usage);
 		state.usage = mappedUsage;
 

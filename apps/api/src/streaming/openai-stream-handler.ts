@@ -340,7 +340,22 @@ export class OpenAIStreamHandler {
 									}
 
 									try {
-										const event = JSON.parse(data) as AnthropicStreamEvent;
+										const event = JSON.parse(data) as AnthropicStreamEvent | { type: 'error'; error?: Record<string, unknown> };
+										if (event.type === 'error') {
+											finalized = true;
+											stopTimers();
+											activeToolCalls.clear();
+											const type = typeof event.error?.type === 'string' && event.error.type ? event.error.type : 'api_error';
+											const message =
+												typeof event.error?.message === 'string' && event.error.message
+													? event.error.message
+													: 'Upstream stream error';
+											logger.error(`Claude stream error type=${type} id=${streamId}`);
+											safeEnqueue(
+												new TextEncoder().encode(`data: ${JSON.stringify({ error: { message, type, code: type } })}\n\n`)
+											);
+											break;
+										}
 
 										if (event.type === 'message_start' && !sentStart) {
 											safeEnqueue(new TextEncoder().encode(AnthropicToOpenai.streamStart(streamId, modelName)));

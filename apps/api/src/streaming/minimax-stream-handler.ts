@@ -1,6 +1,7 @@
 import { MILLISECONDS_PER_SECOND, OPENAI_API_VERSION } from '@ungate/shared';
 import { logger } from 'src/utils/logger';
 
+import { SseKeepalive } from './sse-keepalive';
 import {
 	DEFAULT_MAX_SSE_EVENT_BYTES,
 	DEFAULT_MAX_TOOL_ARGUMENT_BYTES,
@@ -176,6 +177,7 @@ export class MiniMaxStreamHandler {
 		let cancelled = false;
 		let resumePull: (() => void) | undefined;
 		let pullRequested = false;
+		let keepalive: SseKeepalive | undefined;
 		const maxSseEventBytes = providerByteLimit(process.env.PROVIDER_MAX_SSE_EVENT_BYTES, DEFAULT_MAX_SSE_EVENT_BYTES);
 		const maxToolArgumentBytes = providerByteLimit(process.env.PROVIDER_MAX_TOOL_ARGUMENT_BYTES, DEFAULT_MAX_TOOL_ARGUMENT_BYTES);
 
@@ -197,11 +199,19 @@ export class MiniMaxStreamHandler {
 						try {
 							if (!cancelled) {
 								controller.enqueue(encoder.encode(chunk));
+								keepalive?.touch();
 							}
 						} catch {
 							cancelled = true;
 						}
 					};
+
+					keepalive = new SseKeepalive(() => {
+						if (cancelled || (controller.desiredSize ?? 0) <= 0) return;
+						safeEnqueue(buildChunk(streamId, modelName, sentStart ? { content: '' } : { role: 'assistant', content: '' }));
+						sentStart = true;
+					});
+					keepalive.start();
 
 					try {
 						while (true) {
@@ -240,7 +250,7 @@ export class MiniMaxStreamHandler {
 								const data = line.slice(6);
 								if (data === '[DONE]') {
 									sawDone = true;
-									continue;
+									break;
 								}
 
 								try {
@@ -325,8 +335,10 @@ export class MiniMaxStreamHandler {
 									throw error;
 								}
 							}
-							if (done) break;
+							if (done || sawDone) break;
 						}
+
+						if (cancelled) return;
 
 						if (pendingTag) {
 							if (streamState === 'thinking') {
@@ -371,13 +383,15 @@ export class MiniMaxStreamHandler {
 							safeEnqueue('data: [DONE]\n\n');
 						}
 					} finally {
-						if (!sawDone && !cancelled) {
+						keepalive?.stop();
+						if (!cancelled) {
 							try {
 								reader.cancel().catch(() => {});
 							} catch {
 								// Reader already released
 							}
 						}
+						reader.releaseLock();
 
 						try {
 							if (!cancelled) {
@@ -394,8 +408,10 @@ export class MiniMaxStreamHandler {
 				},
 				cancel(reason) {
 					cancelled = true;
+					keepalive?.stop();
 					resumePull?.();
-					reader.cancel(reason).catch(() => {});
+
+					return reader.cancel(reason).catch(() => {});
 				}
 			},
 			new CountQueuingStrategy({ highWaterMark: SSE_QUEUE_HIGH_WATER_MARK })

@@ -1,5 +1,16 @@
 # Changelog
 
+## 1.7.18 - 2026-12-24
+
+- Match upstream 1.7.18 through selective integration into this fork's architecture, not full feature parity. Account rotation and multi-host support are not included.
+
+- Adapt upstream Codex tool-call withholding: release completed classic and custom calls only after successful response completion; discard calls on failed or incomplete responses.
+- Keep Codex and MiniMax streams alive while tool output is withheld, with backpressure-aware empty assistant chunks and timer cleanup on cancellation.
+- Stop MiniMax processing at `[DONE]` and cancel its upstream reader; retain distinct text-only and unfinished-tool termination behavior.
+- Forward explicit Claude stream errors without releasing pending tools or reporting successful completion.
+- Retain still-valid Claude credentials after transient proactive-refresh failures, without reusing rejected, expired, logged-out or replaced credentials.
+- Reject browser-origin and forwarding/proxy-marked administration requests while preserving local capability authentication, preflight, and provider tunnel traffic.
+
 ## 1.7.17 - 2026-11-28
 
 - Match the upstream release number while selectively integrating changes into the fork; this is not full upstream feature parity. Upstream analytics, hostname screening and custom-domain management are not included.

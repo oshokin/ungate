@@ -21,6 +21,8 @@ interface TokenExchangeResponse extends TokenRefreshResponse {
 	account?: { uuid: string; email_address: string };
 }
 
+class RefreshRejectedError extends Error {}
+
 export class OAuth {
 	private static readonly refreshFlights = new Map<string, Promise<TokenInfo | null>>();
 	private static readonly pkceStore = new Map<string, PkceSession>();
@@ -156,7 +158,17 @@ export class OAuth {
 		return Date.now() >= expiresAt - bufferMs;
 	}
 
-	static refreshToken(refreshTokenValue: string): Promise<TokenInfo | null> {
+	static async refreshToken(refreshTokenValue: string): Promise<TokenInfo | null> {
+		try {
+			return await this.refreshWithFailure(refreshTokenValue);
+		} catch (error) {
+			if (!(error instanceof RefreshRejectedError)) throw error;
+
+			return null;
+		}
+	}
+
+	private static refreshWithFailure(refreshTokenValue: string): Promise<TokenInfo | null> {
 		const active = this.refreshFlights.get(refreshTokenValue);
 		if (active) return active;
 		const flight = this.performRefresh(refreshTokenValue).finally(() => {
@@ -186,6 +198,15 @@ export class OAuth {
 			if (!response.ok) {
 				const errorText = await response.text();
 				logger.error('Token refresh failed:', response.status, errorText);
+				let code: unknown;
+				try {
+					code = (JSON.parse(errorText) as { error?: unknown }).error;
+				} catch {
+					// Non-JSON gateway failures are transient, not credential rejection.
+				}
+				if (response.status === 401 || code === 'invalid_grant') {
+					throw new RefreshRejectedError('OAuth refresh rejected');
+				}
 
 				return null;
 			}
@@ -218,6 +239,7 @@ export class OAuth {
 			return result;
 		} catch (error) {
 			logger.error('Failed to refresh token:', error);
+			if (error instanceof RefreshRejectedError) throw error;
 
 			return null;
 		}
@@ -241,7 +263,31 @@ export class OAuth {
 			return result;
 		}
 
-		return this.refreshToken(row.refreshToken!);
+		try {
+			const refreshed = await this.refreshWithFailure(row.refreshToken!);
+			if (refreshed) return refreshed;
+		} catch (error) {
+			if (!(error instanceof RefreshRejectedError)) throw error;
+
+			return null;
+		}
+
+		// Re-read after the flight: logout/re-login and expiration can race the request.
+		const current = ProviderSettings.get('claude');
+		if (
+			!current?.expiresAt ||
+			current.accessToken !== row.accessToken ||
+			current.refreshToken !== row.refreshToken ||
+			Date.now() >= current.expiresAt
+		)
+			return null;
+
+		return {
+			accessToken: current.accessToken,
+			refreshToken: current.refreshToken!,
+			expiresAt: current.expiresAt,
+			isExpired: false
+		};
 	}
 
 	// No-op — token state is DB-backed, no in-memory cache to clear

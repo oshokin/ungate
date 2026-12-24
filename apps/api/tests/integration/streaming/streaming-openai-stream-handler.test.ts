@@ -45,6 +45,54 @@ function readToolCalls(output: string): unknown[] {
 }
 
 describe('streaming-openai-stream-handler', () => {
+	it.each([{ type: 'overloaded_error', message: 'Try again' }, { type: 42, message: null }, undefined])(
+		'propagates explicit upstream errors without salvaging pending tools: %j',
+		async (error) => {
+			const cancel = vi.fn();
+			const upstream = new ReadableStream<Uint8Array>({
+				start(controller) {
+					const events = [
+						{ type: 'content_block_delta', index: 0, delta: { type: 'text_delta', text: 'already emitted' } },
+						{ type: 'content_block_start', index: 1, content_block: { type: 'tool_use', id: 'tool1', name: 'Shell' } },
+						{
+							type: 'content_block_delta',
+							index: 1,
+							delta: { type: 'input_json_delta', partial_json: '{"command":"do not execute"}' }
+						},
+						{ type: 'error', error },
+						{ type: 'content_block_stop', index: 1 },
+						{ type: 'message_delta', delta: { stop_reason: 'tool_use' } },
+						{ type: 'message_stop' }
+					];
+					controller.enqueue(new TextEncoder().encode(events.map((event) => `data: ${JSON.stringify(event)}\n\n`).join('')));
+				},
+				cancel
+			});
+			const { stream } = OpenAIStreamHandler.createStreamResponse(new Response(upstream), 'error', 'claude', {
+				model: 'claude',
+				source: 'claude',
+				startTime: Date.now(),
+				reverseToolMapping: {}
+			});
+			const output = await readStream(stream);
+			expect(output).toContain('already emitted');
+			expect(output).toContain(
+				JSON.stringify({
+					error: {
+						message: error?.message === 'Try again' ? 'Try again' : 'Upstream stream error',
+						type: error?.type === 'overloaded_error' ? 'overloaded_error' : 'api_error',
+						code: error?.type === 'overloaded_error' ? 'overloaded_error' : 'api_error'
+					}
+				})
+			);
+			expect(output).not.toContain('do not execute');
+			expect(output).not.toContain('"finish_reason":"tool_calls"');
+			expect(output).not.toContain('"finish_reason":"stop"');
+			expect(output).not.toContain('[DONE]');
+			expect(cancel).toHaveBeenCalledTimes(1);
+		}
+	);
+
 	it.each([
 		{ cache: { cache_creation_input_tokens: 20, cache_read_input_tokens: 70 }, prompt: 100, details: { cached_tokens: 70 } },
 		{ cache: { cache_creation_input_tokens: 20 }, prompt: 30, details: undefined },

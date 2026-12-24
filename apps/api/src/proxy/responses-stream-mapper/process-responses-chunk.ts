@@ -75,6 +75,7 @@ export class ResponsesSseProcessor {
 			code: 'truncated_stream'
 		};
 		state.pendingFunctionCalls.clear();
+		state.pendingToolResults.length = 0;
 		state.error = error;
 		state.completed = true;
 		state.successfulCompletion = false;
