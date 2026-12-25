@@ -2,6 +2,7 @@
 
 ## 1.7.18 - 2026-12-24
 
+- Review upstream through `38798e1` (2026-12-25); adopt Grok Build naming in documentation and extension metadata without changing this fork's identity or version. Do not import request-history analytics, the Cursor subscription/session-database integration, or multi-account cooldown handling. The upstream tar typing workaround does not apply to this fork's bundled SQLite prebuilds.
 - Match upstream 1.7.18 through selective integration into this fork's architecture, not full feature parity. Account rotation and multi-host support are not included.
 
 - Adapt upstream Codex tool-call withholding: release completed classic and custom calls only after successful response completion; discard calls on failed or incomplete responses.

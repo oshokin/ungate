@@ -1,8 +1,10 @@
 # Ungate — my fork, version 1.7.18
 
-Use Claude and ChatGPT/Codex subscriptions or a MiniMax API key in Cursor's native chat through a local proxy and a public tunnel. This is my fork of [orchidfiles/ungate](https://github.com/orchidfiles/ungate), not an official Marketplace release. Provider access and limits depend on the connected account or plan; this does not turn a subscription into unrestricted API access.
+Use Claude and ChatGPT/Codex subscriptions or a MiniMax API key in Cursor (Grok Build)'s native chat through a local proxy and a public tunnel. This is my fork of [orchidfiles/ungate](https://github.com/orchidfiles/ungate), not an official Marketplace release. Provider access and limits depend on the connected account or plan; this does not turn a subscription into unrestricted API access.
 
-The release number matches upstream 1.7.18, with selected upstream changes integrated into this fork's architecture—not full upstream feature parity. This release improves provider stream completion, keepalives, Claude credential refresh resilience and local administration boundaries; it does not add account rotation or multi-host support. Upstream analytics, hostname screening and custom-domain management remain excluded. See [the changelog](CHANGELOG.md) for the fork's actual changes.
+This documentation keeps the name Cursor for the editor in Grok Build. Ungate is unofficial and is not affiliated with Cursor/Grok Build, Anthropic, OpenAI or MiniMax.
+
+The release number matches upstream 1.7.18, with selected upstream changes integrated into this fork's architecture—not full upstream feature parity. This release improves provider stream completion, keepalives, Claude credential refresh resilience and local administration boundaries; it does not add account rotation or multi-host support. Upstream analytics, hostname screening, custom-domain management and the Cursor subscription provider remain excluded. Ungate does not read Cursor's session database. See [the changelog](CHANGELOG.md) for the fork's actual changes.
 
 ## Why this fork
 
