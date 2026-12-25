@@ -1,7 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import * as fs from 'node:fs';
 
-import { FILE_PERMISSION_BITS, PRIVATE_DIR_MODE, PRIVATE_FILE_MODE } from '@ungate/shared';
+import { FILE_PERMISSION_BITS, PRIVATE_DIR_MODE, PRIVATE_FILE_MODE, sleep } from '@ungate/shared';
 import { type RuntimeState } from '@ungate/shared/frontend';
 
 import { CrossProcessLock } from '../utils/cross-process-lock';
@@ -12,6 +12,8 @@ import { RuntimeStateNormalizer } from './normalizer';
 
 /** Lock file that serializes writes to the shared runtime state. */
 const RUNTIME_STATE_LOCK = 'runtime-state.lock';
+const RENAME_ATTEMPTS = 11;
+const RENAME_RETRY_MS = 20;
 
 export class RuntimeStateFileStore {
 	public static read(): RuntimeState {
@@ -61,7 +63,7 @@ export class RuntimeStateFileStore {
 				if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error;
 			}
 			const next = mutator(current);
-			if (JSON.stringify(next, null, 2) !== stored) this.write(next);
+			if (JSON.stringify(next, null, 2) !== stored) await this.writeWithRetry(next);
 
 			return next;
 		} finally {
@@ -71,6 +73,28 @@ export class RuntimeStateFileStore {
 
 	public static getFilePath(): string {
 		return config.paths.stateFilePath;
+	}
+
+	/** Keep the mutation lock held while Windows readers briefly prevent atomic replacement. */
+	private static async writeWithRetry(next: RuntimeState): Promise<void> {
+		const temp = `${config.paths.stateFilePath}.${process.pid}.${randomUUID()}.tmp`;
+		try {
+			fs.writeFileSync(temp, JSON.stringify(next, null, 2), { mode: PRIVATE_FILE_MODE, flag: 'wx' });
+			for (let attempt = 1; ; attempt++) {
+				try {
+					fs.renameSync(temp, config.paths.stateFilePath);
+
+					return;
+				} catch (error) {
+					const code = (error as NodeJS.ErrnoException).code;
+					if (process.platform !== 'win32' || !['EPERM', 'EACCES', 'EBUSY'].includes(code ?? '') || attempt >= RENAME_ATTEMPTS)
+						throw error;
+					await sleep(RENAME_RETRY_MS);
+				}
+			}
+		} finally {
+			fs.rmSync(temp, { force: true });
+		}
 	}
 
 	/** Client ids currently stored, including ones past the liveness window. */
