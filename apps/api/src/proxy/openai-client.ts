@@ -242,13 +242,13 @@ export class OpenAiClient {
 		let keepalive: SseKeepalive | undefined;
 		const cleanup = (reason?: unknown) => {
 			keepalive?.stop();
-			cleanupPromise ??= reader
-				.cancel(reason)
-				.catch(() => {})
-				.then(() => {
-					reader.releaseLock();
-					StreamDiagnostics.logFinished(state, 'stream');
-				});
+			if (!cleanupPromise) {
+				cleanupPromise = reader.cancel(reason).catch(() => {});
+				// cancel synchronously closes the reader, even if the underlying
+				// source's cancellation promise remains pending.
+				reader.releaseLock();
+				StreamDiagnostics.logFinished(state, 'stream');
+			}
 
 			return cleanupPromise;
 		};
@@ -309,7 +309,9 @@ export class OpenAiClient {
 							);
 						}
 					}
-					await cleanup();
+					// Provider cancellation is best-effort cleanup, not part of the SSE
+					// completion contract: a stalled cancel must not keep HTTP open.
+					void cleanup();
 					if (!cancelled) controller.close();
 				} catch {
 					finalized = true;
@@ -319,20 +321,20 @@ export class OpenAiClient {
 							if (result.type !== 'done') controller.enqueue(encoder.encode(`data: ${JSON.stringify(result.data)}\n\n`));
 						}
 						if (!doneEmitted) controller.enqueue(encoder.encode('data: [DONE]\n\n'));
-						await cleanup();
+						void cleanup();
 						if (!cancelled) controller.close();
 					}
 				} finally {
 					keepalive?.touch();
 					if (finalized) {
-						await cleanup();
+						void cleanup();
 					}
 				}
 			},
 			cancel(reason) {
 				cancelled = true;
 
-				return cleanup(reason);
+				void cleanup(reason);
 			}
 		});
 

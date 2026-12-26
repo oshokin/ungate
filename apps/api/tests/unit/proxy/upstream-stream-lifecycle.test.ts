@@ -154,6 +154,65 @@ describe('upstream streaming lifecycle', () => {
 		expect(source.body.locked).toBe(false);
 	});
 
+	it.each(['response.completed', 'response.failed'])('closes Codex %s without waiting for upstream cancellation', async (type) => {
+		let releaseCancel!: () => void;
+		const cancel = vi.fn(
+			() => new Promise<void>((resolve) => {
+				releaseCancel = resolve;
+			})
+		);
+		const body = new ReadableStream<Uint8Array>({
+			start(controller) {
+				controller.enqueue(encode({ type, response: { error: { message: 'provider failed' } } }));
+			},
+			cancel
+		});
+		const reader = codex(new Response(body)).getReader();
+		try {
+			let output = '';
+			while (!output.includes('data: [DONE]')) output += decode((await reader.read()).value);
+			let closed = false;
+			const end = reader.read().then((result) => {
+				closed = result.done;
+			});
+			// Flush promise jobs only; no wall-clock timeout or generation deadline.
+			for (let index = 0; index < 20; index++) await Promise.resolve();
+			expect(cancel).toHaveBeenCalledOnce();
+			expect(closed).toBe(true);
+			await end;
+			expect(body.locked).toBe(false);
+		} finally {
+			releaseCancel();
+			await reader.cancel();
+		}
+	});
+
+	it('settles downstream cancellation even when provider cancellation stalls', async () => {
+		let releaseCancel!: () => void;
+		const body = new ReadableStream<Uint8Array>({
+			cancel() {
+				return new Promise<void>((resolve) => {
+					releaseCancel = resolve;
+				});
+			}
+		});
+		const reader = codex(new Response(body)).getReader();
+		try {
+			const pendingRead = reader.read();
+			let settled = false;
+			const cancellation = reader.cancel('client left').then(() => {
+				settled = true;
+			});
+			for (let index = 0; index < 20; index++) await Promise.resolve();
+			expect(settled).toBe(true);
+			expect(await pendingRead).toEqual({ value: undefined, done: true });
+			expect(body.locked).toBe(false);
+			await cancellation;
+		} finally {
+			releaseCancel();
+		}
+	});
+
 	it.each([false, true])('stops at MiniMax bare DONE (pending tools=%s)', async (tools) => {
 		const source = upstream();
 		const { stream } = MiniMaxStreamHandler.createStreamResponse(source.response, 'done', 'minimax', context);
