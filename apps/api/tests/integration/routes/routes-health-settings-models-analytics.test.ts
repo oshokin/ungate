@@ -4,7 +4,7 @@ import healthPlugin from 'src/routes/health';
 import modelsPlugin from 'src/routes/models';
 import settingsPlugin from 'src/routes/settings';
 
-import { withPlugin } from '../test-harness';
+import { createTestApp, withPlugin } from '../test-harness';
 
 const settingsGetMock = vi.fn();
 const settingsUpdateMock = vi.fn();
@@ -17,6 +17,40 @@ vi.mock('src/database/app-settings', () => ({
 }));
 
 describe('routes: health/settings/models', () => {
+	it('rotates the running model key only after a successful settings save', async () => {
+		settingsGetMock.mockReturnValue({ models: [] });
+		const app = createTestApp({ apiKey: 'old-key' });
+		await app.register(settingsPlugin);
+		await app.register(modelsPlugin);
+		await app.ready();
+		const checkKey = async (key: string, status: number) => {
+			const response = await app.inject({ url: '/v1/models', headers: { authorization: `bearer ${key}` } });
+			expect(response.statusCode).toBe(status);
+		};
+		try {
+			await checkKey('old-key', 200);
+			const saved = await app.inject({ method: 'POST', url: '/settings', payload: { apiKey: ' new-key ' } });
+			expect(saved.statusCode).toBe(200);
+			expect(settingsUpdateMock).toHaveBeenLastCalledWith({ apiKey: 'new-key' });
+			await checkKey('old-key', 403);
+			await checkKey('new-key', 200);
+
+			const invalid = await app.inject({ method: 'POST', url: '/settings', payload: { apiKey: ' ' } });
+			expect(invalid.statusCode).toBe(400);
+			await checkKey('new-key', 200);
+
+			settingsUpdateMock.mockImplementationOnce(() => {
+				throw new Error('Save failed');
+			});
+			const failed = await app.inject({ method: 'POST', url: '/settings', payload: { apiKey: 'unsaved-key' } });
+			expect(failed.statusCode).toBe(500);
+			await checkKey('new-key', 200);
+			await checkKey('unsaved-key', 403);
+		} finally {
+			await app.close();
+		}
+	});
+
 	it('keeps unknown catalog capabilities absent and provider limits separate', async () => {
 		settingsGetMock.mockReturnValueOnce({
 			models: [
