@@ -5,6 +5,7 @@ import { ModelMappings } from 'src/database/model-mappings';
 import { ProviderSettings } from 'src/database/provider-settings';
 import { CLAUDE_CODE_OPUS_PACKET } from 'src/proxy/claude-code-packet';
 import openaiPlugin from 'src/routes/openai';
+import anthropicPlugin from 'src/routes/anthropic';
 
 import { withPlugin } from '../test-harness';
 
@@ -28,6 +29,35 @@ afterEach(() => {
 });
 
 describe('Claude Code Opus packet', () => {
+	it('preserves upstream 400 for a tool without a description and ignores caller fingerprints', async () => {
+		ProviderSettings.upsertOAuth('claude', {
+			accessToken: 'tool-token', refreshToken: 'tool-refresh', expiresAt: Date.now() + 3_600_000, email: 'tool@example.com'
+		});
+		vi.spyOn(ModelMappings, 'resolveForChatCompletion').mockReturnValue({
+			id: 'm', label: 'Model', provider: 'claude', upstreamModel: 'claude-sonnet-4-6', sortOrder: 0,
+			reasoningBudget: null, serviceTier: null, contextWindow: null, maxOutputTokens: null
+		});
+		const fetchMock = vi.fn().mockResolvedValue(new Response(JSON.stringify({ error: { message: 'invalid tool schema' } }), { status: 400 }));
+		vi.stubGlobal('fetch', fetchMock);
+		const app = await withPlugin(anthropicPlugin, { apiKey: 'secret' });
+		try {
+			const response = await app.inject({
+				method: 'POST', url: '/v1/messages',
+				headers: { 'x-api-key': 'secret', 'user-agent': 'claude-cli/9.9.9', 'anthropic-beta': 'caller-beta' },
+				payload: { model: 'm', max_tokens: 10, messages: [{ role: 'user', content: 'hi' }], tools: [{ name: 'Shell', input_schema: { type: 'object' } }] }
+			});
+			expect(response.statusCode).toBe(400);
+			expect(response.json().error.message).toBe('invalid tool schema');
+			const init = fetchMock.mock.calls[0][1] as RequestInit;
+			const headers = new Headers(init.headers);
+			expect(headers.get('user-agent')).not.toBe('claude-cli/9.9.9');
+			expect(headers.get('anthropic-beta')).not.toBe('caller-beta');
+			expect(JSON.parse(String(init.body)).system).toBeDefined();
+		} finally {
+			await app.close();
+		}
+	});
+
 	it('sends the 2.1.322 headers and body for a dotted Opus 5.5 mapping', async () => {
 		Settings.get();
 		Settings.update({ claudeCliVersionMode: 'latest' });

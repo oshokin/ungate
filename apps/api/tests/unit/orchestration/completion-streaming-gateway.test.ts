@@ -3,7 +3,7 @@ import { describe, expect, it, vi } from 'vitest';
 import { CompletionStreamingGateway } from 'src/orchestration/openai';
 
 describe('CompletionStreamingGateway', () => {
-	it('copyUpstreamHeaders forwards headers but skips content-encoding', () => {
+	it('copyUpstreamHeaders forwards headers but skips decoded body framing', () => {
 		const header = vi.fn();
 		const reply = { header };
 		const res = new Response(null, {
@@ -11,6 +11,7 @@ describe('CompletionStreamingGateway', () => {
 			headers: {
 				'content-type': 'text/plain',
 				'content-encoding': 'gzip',
+				'content-length': '17',
 				'x-custom': '1'
 			}
 		});
@@ -22,6 +23,7 @@ describe('CompletionStreamingGateway', () => {
 		expect(keys).toContain('content-type');
 		expect(keys).toContain('x-custom');
 		expect(keys).not.toContain('content-encoding');
+		expect(keys).not.toContain('content-length');
 	});
 
 	it('drops framing and hop-by-hop headers after stream transformation', () => {

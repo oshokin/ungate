@@ -18,7 +18,11 @@ export class CompletionStreamingGateway {
 			'upgrade'
 		]);
 		for (const [key, value] of response.headers.entries()) {
-			if (key.toLowerCase() === 'content-encoding' || (transformed && framingHeaders.has(key.toLowerCase()))) {
+			// Fetch decodes compressed bodies without updating their upstream length.
+			if (
+				['content-encoding', 'content-length'].includes(key.toLowerCase()) ||
+				(transformed && framingHeaders.has(key.toLowerCase()))
+			) {
 				continue;
 			}
 

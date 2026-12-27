@@ -56,7 +56,10 @@ describe('streaming-minimax-stream-handler', () => {
 		expect(chunks.filter((chunk) => chunk.usage).map((chunk) => chunk.usage)).toEqual([usage]);
 	});
 
-	afterEach(() => vi.unstubAllEnvs());
+	afterEach(() => {
+		vi.unstubAllEnvs();
+		vi.useRealTimers();
+	});
 
 	const context = {
 		model: 'minimax',
@@ -190,6 +193,7 @@ describe('streaming-minimax-stream-handler', () => {
 	});
 
 	it('bounds upstream reads under backpressure and forwards cancellation', async () => {
+		vi.useFakeTimers();
 		const cancel = vi.fn();
 		let reads = 0;
 		const response = new Response(
@@ -203,7 +207,7 @@ describe('streaming-minimax-stream-handler', () => {
 		);
 		const { stream } = MiniMaxStreamHandler.createStreamResponse(response, 'backpressure', 'minimax', context);
 		// Allow the producer to fill its bounded queue without a downstream consumer.
-		await new Promise<void>((resolve) => setTimeout(resolve, 10));
+		await vi.advanceTimersByTimeAsync(10);
 		expect(reads).toBeGreaterThan(0);
 		expect(reads).toBeLessThanOrEqual(65);
 		await stream.cancel('consumer stopped');
