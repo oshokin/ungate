@@ -2,6 +2,7 @@
 
 ## 1.7.18 - 2026-12-24
 
+- Adapt upstream through `3495b99`: stop Codex and MiniMax streams after 180 seconds of upstream silence, preserve validated provider retry hints, and allow active requests up to eight seconds to finish on shutdown. Wait for the old API process to exit before reporting a successful restart.
 - Review upstream through `65d803b`: drop decoded upstream content lengths on OpenAI passthrough streams, guard descriptionless-tool 400 responses and fixed Claude fingerprints with a regression, and make the MiniMax backpressure test deterministic. Retain the existing Anthropic header allowlist; exclude CLI passthrough, account/session telemetry, account pools, and the deliberately removed key-fix/auto-tunnel behavior.
 - Guard migration-journal ordering and SQL coverage; add regressions for existing case-insensitive Bearer authentication, header priority, and immediate API-key rotation after successful settings saves.
 - Review upstream through `38798e1` (2026-12-25); adopt Grok Build naming in documentation and extension metadata without changing this fork's identity or version. Do not import request-history analytics, the Cursor subscription/session-database integration, or multi-account cooldown handling. The upstream tar typing workaround does not apply to this fork's bundled SQLite prebuilds.

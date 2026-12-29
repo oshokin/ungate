@@ -8,12 +8,14 @@ import { config } from '../config';
 import { Settings } from '../database/app-settings';
 import { fetchWithHeaderTimeout } from '../security/outbound-request';
 import { SseKeepalive } from '../streaming/sse-keepalive';
+import { readProviderBytes } from '../streaming/stream-timing';
 
 import { ResponsesBodyBuilder } from './responses-input-normalizer/build-body';
 import { ResponsesModelResolver } from './responses-input-normalizer/resolve-model';
 import { ResponsesSseProcessor, StreamDiagnostics, StreamStateFactory } from './responses-stream-mapper';
 import { CompletionAccumulator } from './responses-stream-mapper/completion-accumulator';
 import { StreamChunkMapper } from './responses-stream-mapper/stream-openai-chunks';
+import { codexLimitError, retryHeaders } from './retry-hints';
 
 import type { OpenAIChatRequest } from '../types/openai';
 import type { RequestContext } from '../types/proxy';
@@ -52,6 +54,7 @@ export class OpenAiClient {
 		if (response.status === 401 && creds.refreshToken) {
 			const refreshed = await OpenAIOAuthService.refreshToken(creds.refreshToken);
 			if (refreshed?.accountId) {
+				void response.body?.cancel().catch(() => {});
 				response = await this.fetchCodexResponses(
 					body,
 					model,
@@ -127,10 +130,16 @@ export class OpenAiClient {
 	private static async upstreamErrorResult(response: Response, model: string, startTime: number): Promise<ProxyOpenAiResult> {
 		const errorText = await response.text();
 		logger.error(`ChatGPT Codex upstream error: status=${response.status} bodyBytes=${Buffer.byteLength(errorText, 'utf8')}`);
-		const errorMessage = this.parseUpstreamError(response.status, errorText);
-		const errorResponse = new Response(JSON.stringify({ error: { message: errorMessage, type: 'api_error' } }), {
+		const error =
+			response.status === 429
+				? codexLimitError(errorText)
+				: {
+						message: response.status === 401 ? 'OAuth token invalid' : this.parseUpstreamError(response.status, errorText),
+						type: 'api_error'
+					};
+		const errorResponse = new Response(JSON.stringify({ error }), {
 			status: response.status,
-			headers: { 'Content-Type': 'application/json' }
+			headers: { 'Content-Type': 'application/json', ...retryHeaders(response, 'openai') }
 		});
 
 		return {
@@ -203,7 +212,7 @@ export class OpenAiClient {
 		const initialResults: ReturnType<typeof ResponsesSseProcessor.process> = [];
 		try {
 			while (!state.completed && !state.sawTextDelta && !state.toolCallsSeen) {
-				const next = await reader.read();
+				const next = await readProviderBytes(reader);
 				if (next.done) {
 					initialResults.push(...ResponsesSseProcessor.flush(state, decoder.decode()));
 					if (!state.completed) initialResults.push(...ResponsesSseProcessor.failTruncated(state));
@@ -215,7 +224,7 @@ export class OpenAiClient {
 			initialResults.push(...ResponsesSseProcessor.failTruncated(state));
 		}
 		if (state.error?.code === 'context_length_exceeded') {
-			await reader.cancel().catch(() => {});
+			void reader.cancel().catch(() => {});
 			reader.releaseLock();
 			StreamDiagnostics.logFinished(state, 'stream');
 
@@ -276,10 +285,11 @@ export class OpenAiClient {
 						);
 						if (result.type === 'done') doneEmitted = true;
 					}
+					if (!state.completed && (controller.desiredSize ?? 0) <= 0) return;
 					let done = false;
 					let emitted = false;
 					while (!done && !emitted && !state.completed) {
-						const next = await reader.read();
+						const next = await readProviderBytes(reader);
 						done = next.done;
 						if (cancelled) return;
 						if (!done) {
@@ -354,7 +364,7 @@ export class OpenAiClient {
 
 		try {
 			while (!state.completed) {
-				const { done, value } = await reader.read();
+				const { done, value } = await readProviderBytes(reader);
 
 				if (done) {
 					break;
@@ -371,7 +381,7 @@ export class OpenAiClient {
 		} catch {
 			accumulator.consume(ResponsesSseProcessor.failTruncated(state));
 		} finally {
-			await reader.cancel().catch(() => {});
+			void reader.cancel().catch(() => {});
 			reader.releaseLock();
 			StreamDiagnostics.logFinished(state, 'buffer');
 		}

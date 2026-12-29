@@ -197,7 +197,7 @@ export class OAuth {
 
 			if (!response.ok) {
 				const errorText = await response.text();
-				logger.error('Token refresh failed:', response.status, errorText);
+				logger.error('Token refresh failed:', response.status);
 				let code: unknown;
 				try {
 					code = (JSON.parse(errorText) as { error?: unknown }).error;

@@ -9,6 +9,7 @@ import { ApiServer } from '../../src/api-server';
 import { config } from '../../src/runtime-state/config';
 import { RuntimeStateDefaults } from '../../src/runtime-state/default-state';
 import { RuntimeStateFileStore } from '../../src/runtime-state/file-store';
+import { ManagedProcess } from '../../src/utils/managed-process';
 
 vi.mock('vscode', () => ({
 	ExtensionMode: { Development: 1, Production: 2 }
@@ -60,6 +61,7 @@ describe('API process log retention', () => {
 		config.paths = previousPaths;
 		rmSync(directory, { recursive: true, force: true });
 		vi.unstubAllGlobals();
+		vi.restoreAllMocks();
 	});
 
 	it('caps the attached API log from the health check and deletes logs past the retention count', async () => {
@@ -82,6 +84,8 @@ describe('API process log retention', () => {
 
 			return file;
 		});
+		// The simulated API has exited; never probe the host's real PID 1.
+		vi.spyOn(ManagedProcess, 'isAlive').mockReturnValue(false);
 		await server.stop();
 		expect(existsSync(active)).toBe(true);
 		expect(existsSync(stale[0])).toBe(false);

@@ -97,11 +97,11 @@ export class ApiServer {
 	}
 
 	async restart(): Promise<void> {
-		if (this.restartInProgress) return;
-		if (this.startPromise) await this.startPromise.catch(() => {});
+		if (this.restartInProgress) throw new Error('API restart already in progress.');
 		this.restartInProgress = true;
 		let release: (() => void) | undefined;
 		try {
+			if (this.startPromise) await this.startPromise.catch(() => {});
 			release = await CrossProcessLock.acquire('api-start.lock', config.locks.startupTimeoutMs);
 			const runtimeState = RuntimeStateStore.read();
 			const existingPort = this.port ?? runtimeState.api.port ?? runtimeState.tunnel.port;
@@ -117,6 +117,7 @@ export class ApiServer {
 			this.port = null;
 			await RuntimeStateStore.resetApiForRestart();
 			await this.startLocked();
+			if (!this.port || this.lastStatus !== 'running') throw new Error('Ungate API is not ready after restart.');
 		} finally {
 			release?.();
 			this.restartInProgress = false;
@@ -143,6 +144,7 @@ export class ApiServer {
 		const port = this.port ?? RuntimeStateStore.read().api.port;
 		const healthy = port ? await this.checkPortHealth(port) : false;
 		if (port && healthy) {
+			const pid = this.attachedPid;
 			const response = await fetch(`http://${LOOPBACK_HOST}:${port}/admin/shutdown`, {
 				method: 'POST',
 				headers: { Authorization: `Bearer ${getAdminToken()}` },
@@ -152,8 +154,10 @@ export class ApiServer {
 			const deadline = Date.now() + config.apiServer.shutdownTimeoutMs;
 			while (true) {
 				const alive = await this.isPortListening(port);
-				if (!alive) break;
+				// Fastify releases the listener before in-flight responses finish draining.
+				if (!alive && (!pid || !ManagedProcess.isAlive(pid))) break;
 				if (Date.now() > deadline) {
+					if (!alive) throw new Error('API shutdown timed out; no replacement started.');
 					await this.stopAuthenticatedApiProcess(port);
 					break;
 				}

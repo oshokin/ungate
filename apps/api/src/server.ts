@@ -6,8 +6,6 @@ import { logger, setQuietMode } from 'src/utils/logger';
 
 /** Largest request body accepted by the proxy before Fastify rejects it. */
 const BODY_LIMIT_BYTES = 32 * 1024 * 1024;
-/** How long shutdown waits for open connections before the process exits. */
-const SHUTDOWN_FORCE_EXIT_MS = 1000;
 
 import { getConfig } from './config';
 import { getDb } from './database/index';
@@ -22,6 +20,7 @@ import modelsPlugin from './routes/models';
 import openaiPlugin from './routes/openai';
 import settingsPlugin from './routes/settings';
 import usagePlugin from './routes/usage';
+import { installShutdown } from './server-shutdown';
 
 export async function startServer(): Promise<void> {
 	getDb();
@@ -35,14 +34,9 @@ export async function startServer(): Promise<void> {
 	// CORS must answer browser preflight before any capability check runs.
 	await app.register(cors, { origin: '*' });
 	protectAdministration(app);
+	const shutdown = installShutdown(app);
 	app.post('/admin/shutdown', async (_request, reply) => {
-		setImmediate(() => {
-			// Fastify waits for keep-alive connections during close(). A detached API must
-			// still terminate promptly so its replacement can bind the same port.
-			const forceExit = setTimeout(() => process.exit(0), SHUTDOWN_FORCE_EXIT_MS);
-			forceExit.unref();
-			void app.close().finally(() => process.exit(0));
-		});
+		setImmediate(shutdown);
 
 		return reply.send({ ok: true });
 	});

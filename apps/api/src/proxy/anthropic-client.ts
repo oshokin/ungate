@@ -7,6 +7,7 @@ import { fetchWithHeaderTimeout } from '../security/outbound-request';
 import { ToolArgumentCoercer } from '../tools/argument-coercer';
 
 import { RequestBuilder } from './request-builder';
+import { retryHeaders } from './retry-hints';
 
 import type { RequestSource, AnthropicRequest, AnthropicError } from '../types';
 import type { ProxyResult } from '../types/proxy';
@@ -19,7 +20,7 @@ type RequestResult =
 			reverseToolMapping: Record<string, string>;
 			toolSchemas: Record<string, Record<string, unknown>>;
 	  }
-	| { success: false; error: string; status: number };
+	| { success: false; error: string; status: number; headers?: Record<string, string> };
 
 async function makeClaudeCodeRequest(
 	endpoint: string,
@@ -41,7 +42,7 @@ async function makeClaudeCodeRequest(
 
 		const url = `${config.anthropic.apiUrl}${endpoint}?beta=true`;
 
-		const response = await fetchWithHeaderTimeout(
+		let response = await fetchWithHeaderTimeout(
 			url,
 			{
 				method: 'POST',
@@ -52,14 +53,9 @@ async function makeClaudeCodeRequest(
 			'claude'
 		);
 
-		if (response.status === 429) {
-			logger.log('Claude Code rate limited');
-
-			return { success: false, error: 'Rate limited', status: 429 };
-		}
-
 		if (response.status === 401) {
 			logger.error('Claude Code 401 error');
+			void response.body?.cancel().catch(() => {});
 
 			const row = ProviderSettings.get('claude');
 
@@ -68,7 +64,7 @@ async function makeClaudeCodeRequest(
 				const refreshed = await OAuth.refreshToken(row.refreshToken);
 
 				if (refreshed) {
-					const retryResponse = await fetchWithHeaderTimeout(
+					response = await fetchWithHeaderTimeout(
 						url,
 						{
 							method: 'POST',
@@ -79,13 +75,21 @@ async function makeClaudeCodeRequest(
 						'claude'
 					);
 
-					logger.log(`Retry after refresh: ${retryResponse.status}`);
-
-					return { success: true, response: retryResponse, source: 'claude', reverseToolMapping, toolSchemas };
+					logger.log(`Retry after refresh: ${response.status}`);
 				}
 			}
+		}
+
+		if (response.status === 401) {
+			void response.body?.cancel().catch(() => {});
 
 			return { success: false, error: 'OAuth token invalid', status: 401 };
+		}
+
+		if (response.status === 429) {
+			void response.body?.cancel().catch(() => {});
+
+			return { success: false, error: 'Rate limited', status: 429, headers: retryHeaders(response, 'claude') };
 		}
 
 		if (response.status === 403) {
@@ -177,13 +181,13 @@ export async function proxyRequest(
 
 	const errorResponse: AnthropicError = {
 		type: 'error',
-		error: { type: 'api_error', message: claudeResult.error }
+		error: { type: claudeResult.status === 429 ? 'rate_limit_error' : 'api_error', message: claudeResult.error }
 	};
 
 	return {
 		response: new Response(JSON.stringify(errorResponse), {
 			status: claudeResult.status,
-			headers: { 'Content-Type': 'application/json' }
+			headers: { 'Content-Type': 'application/json', ...claudeResult.headers }
 		}),
 		context: {
 			model,

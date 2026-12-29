@@ -5,6 +5,7 @@ import { HeadersExtractor } from '../handlers/headers-extractor';
 import { apiKeyAuth } from '../plugins/auth';
 import { proxyRequest } from '../proxy/anthropic-client';
 import { proxyMiniMaxAnthropicRequest } from '../proxy/minimax-anthropic-client';
+import { retryHeaders } from '../proxy/retry-hints';
 import { anthropicRequestSchema } from '../schemas/proxy-requests';
 import { createRequestAbortSignal } from '../security/outbound-request';
 
@@ -89,6 +90,7 @@ const plugin: FastifyPluginCallback = (app) => {
 						cancellation.signal
 					);
 					response = result.response;
+					if (!response.ok) reply.headers(retryHeaders(response, 'claude'));
 				}
 				reply.code(response.status);
 
@@ -132,9 +134,11 @@ const plugin: FastifyPluginCallback = (app) => {
 					cancellation.signal
 				);
 				response = result.response;
+				if (!response.ok) reply.headers(retryHeaders(response, 'claude'));
 			}
 
 			for (const [key, value] of response.headers.entries()) {
+				if (key === 'retry-after' && !response.ok && mapping.provider !== 'minimax') continue;
 				if (['content-type', 'cache-control', 'request-id', 'anthropic-request-id', 'retry-after'].includes(key.toLowerCase())) {
 					reply.header(key, value);
 				}

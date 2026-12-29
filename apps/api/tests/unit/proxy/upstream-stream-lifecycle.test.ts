@@ -35,6 +35,83 @@ function codex(response: Response) {
 }
 
 describe('upstream streaming lifecycle', () => {
+	for (const provider of ['codex', 'minimax']) {
+		const open = (response: Response) =>
+			provider === 'codex'
+				? codex(response)
+				: MiniMaxStreamHandler.createStreamResponse(response, 'idle', 'minimax', context).stream;
+		const text = (delta: string) =>
+			encode(provider === 'codex' ? { type: 'response.output_text.delta', delta } : { choices: [{ delta: { content: delta } }] });
+		const end = () =>
+			provider === 'codex' ? encode({ type: 'response.completed', response: {} }) : new TextEncoder().encode('data: [DONE]\n\n');
+
+		it(`terminates silent ${provider} despite heartbeats and stalled cancellation`, async () => {
+			vi.useFakeTimers();
+			const source = upstream();
+			source.cancel.mockReturnValue(new Promise(() => {}));
+			const output = new Response(open(source.response)).text();
+			source.controller.enqueue(text('visible'));
+			source.controller.enqueue(
+				encode(
+					provider === 'codex'
+						? {
+								type: 'response.output_item.done',
+								item: { type: 'custom_tool_call', id: 'call', name: 'ApplyPatch', input: 'hidden' }
+							}
+						: {
+								choices: [
+									{
+										delta: { tool_calls: [{ index: 0, id: 'call', function: { name: 'hidden', arguments: '{}' } }] },
+										finish_reason: 'tool_calls'
+									}
+								]
+							}
+				)
+			);
+			await vi.advanceTimersByTimeAsync(179_999);
+			expect(source.cancel).not.toHaveBeenCalled();
+			source.controller.enqueue(new Uint8Array());
+			await vi.advanceTimersByTimeAsync(1);
+			expect(source.cancel).toHaveBeenCalledOnce();
+			const result = await output;
+			expect(result).toContain('visible');
+			expect(result).toContain('"content":""');
+			expect(result).toContain(provider === 'codex' ? 'truncated_stream' : '"finish_reason":"length"');
+			expect(result).not.toMatch(/hidden|"tool_calls":/);
+			expect(result.match(/data: \[DONE\]/g)).toHaveLength(1);
+			expect(source.body.locked).toBe(false);
+			expect(vi.getTimerCount()).toBe(0);
+		});
+
+		it(`renews ${provider} silence budget on provider traffic`, async () => {
+			vi.useFakeTimers();
+			const source = upstream();
+			const output = new Response(open(source.response)).text();
+			for (const delta of ['slow', 'healthy']) {
+				await vi.advanceTimersByTimeAsync(170_000);
+				source.controller.enqueue(text(delta));
+			}
+			source.controller.enqueue(end());
+			const result = await output;
+			expect(result).toContain('healthy');
+			expect(result).toContain('"finish_reason":"stop"');
+			expect(vi.getTimerCount()).toBe(0);
+		});
+
+		it(`resumes ${provider} after prolonged downstream backpressure`, async () => {
+			vi.useFakeTimers();
+			const source = upstream();
+			const stream = open(source.response);
+			for (let i = 0; i < 70; i++) source.controller.enqueue(text('queued'));
+			await vi.advanceTimersByTimeAsync(360_000);
+			expect(source.cancel).not.toHaveBeenCalled();
+			source.controller.enqueue(end());
+			const output = await new Response(stream).text();
+			expect(output.match(/queued/g)).toHaveLength(70);
+			expect(vi.getTimerCount()).toBe(0);
+		});
+	}
+
 	afterEach(() => {
 		vi.useRealTimers();
 		vi.unstubAllEnvs();
@@ -154,40 +231,47 @@ describe('upstream streaming lifecycle', () => {
 		expect(source.body.locked).toBe(false);
 	});
 
-	it.each(['response.completed', 'response.failed'])('closes Codex %s without waiting for upstream cancellation', async (type) => {
-		let releaseCancel!: () => void;
-		const cancel = vi.fn(
-			() => new Promise<void>((resolve) => {
-				releaseCancel = resolve;
-			})
-		);
-		const body = new ReadableStream<Uint8Array>({
-			start(controller) {
-				controller.enqueue(encode({ type, response: { error: { message: 'provider failed' } } }));
-			},
-			cancel
-		});
-		const reader = codex(new Response(body)).getReader();
-		try {
-			let output = '';
-			while (!output.includes('data: [DONE]')) output += decode((await reader.read()).value);
-			let closed = false;
-			const end = reader.read().then((result) => {
-				closed = result.done;
+	it.each(['response.completed', 'response.failed'])(
+		'closes Codex %s without waiting for upstream cancellation',
+		async (type) => {
+			let releaseCancel!: () => void;
+			const cancel = vi.fn(
+				() =>
+					new Promise<void>((resolve) => {
+						releaseCancel = resolve;
+					})
+			);
+			const body = new ReadableStream<Uint8Array>({
+				start(controller) {
+					controller.enqueue(encode({ type, response: { error: { message: 'provider failed' } } }));
+				},
+				cancel
 			});
-			// Flush promise jobs only; no wall-clock timeout or generation deadline.
-			for (let index = 0; index < 20; index++) await Promise.resolve();
-			expect(cancel).toHaveBeenCalledOnce();
-			expect(closed).toBe(true);
-			await end;
-			expect(body.locked).toBe(false);
-		} finally {
-			releaseCancel();
-			await reader.cancel();
+			const reader = codex(new Response(body)).getReader();
+			try {
+				let output = '';
+				while (!output.includes('data: [DONE]')) {
+					const chunk = await reader.read();
+					output += decode(chunk.value);
+				}
+				let closed = false;
+				const end = reader.read().then((result) => {
+					closed = result.done;
+				});
+				// Flush promise jobs only; no wall-clock timeout or generation deadline.
+				for (let index = 0; index < 20; index++) await Promise.resolve();
+				expect(cancel).toHaveBeenCalledOnce();
+				expect(closed).toBe(true);
+				await end;
+				expect(body.locked).toBe(false);
+			} finally {
+				releaseCancel();
+				await reader.cancel();
+			}
 		}
-	});
+	);
 
-	it('settles downstream cancellation even when provider cancellation stalls', async () => {
+	it.each(['codex', 'minimax'])('settles downstream cancellation even when %s cancellation stalls', async (provider) => {
 		let releaseCancel!: () => void;
 		const body = new ReadableStream<Uint8Array>({
 			cancel() {
@@ -196,7 +280,12 @@ describe('upstream streaming lifecycle', () => {
 				});
 			}
 		});
-		const reader = codex(new Response(body)).getReader();
+		const response = new Response(body);
+		const reader = (
+			provider === 'codex'
+				? codex(response)
+				: MiniMaxStreamHandler.createStreamResponse(response, 'cancel', 'minimax', context).stream
+		).getReader();
 		try {
 			const pendingRead = reader.read();
 			let settled = false;
@@ -205,7 +294,8 @@ describe('upstream streaming lifecycle', () => {
 			});
 			for (let index = 0; index < 20; index++) await Promise.resolve();
 			expect(settled).toBe(true);
-			expect(await pendingRead).toEqual({ value: undefined, done: true });
+			const result = await pendingRead;
+			expect(result).toEqual({ value: undefined, done: true });
 			expect(body.locked).toBe(false);
 			await cancellation;
 		} finally {

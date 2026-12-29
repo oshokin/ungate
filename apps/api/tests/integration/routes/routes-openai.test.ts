@@ -180,7 +180,13 @@ describe('routes-openai', () => {
 			serviceTier: null
 		});
 		proxyOpenAIRequestMock.mockResolvedValueOnce({
-			response: new Response(JSON.stringify({ error: { message: 'upstream failed' } }), { status: 429 }),
+			response: Response.json(
+				{ error: { message: 'upstream failed', type: 'usage_limit_reached', resets_at: 1900000000 } },
+				{
+					status: 429,
+					headers: { 'retry-after': '30', 'set-cookie': 'secret' }
+				}
+			),
 			context: { startTime: Date.now(), model: 'gpt-up', source: 'openai', reverseToolMapping: {} }
 		});
 
@@ -193,7 +199,9 @@ describe('routes-openai', () => {
 		});
 
 		expect(response.statusCode).toBe(429);
-		expect(response.json().error.message).toBe('upstream failed');
+		expect(response.json()).toMatchObject({ error: { message: 'upstream failed', resets_at: 1900000000 } });
+		expect(response.headers['retry-after']).toBe('30');
+		expect(response.headers['set-cookie']).toBeUndefined();
 		expect(response.headers['openai-version']).toBe(OPENAI_API_VERSION);
 		await app.close();
 	});

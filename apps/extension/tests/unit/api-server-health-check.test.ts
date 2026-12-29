@@ -6,6 +6,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { ApiServer } from '../../src/api-server';
 import { readApiHealth } from '../../src/local-api';
+import { ManagedProcess } from '../../src/utils/managed-process';
 
 import { TestHelper } from './helpers/test-helper';
 
@@ -539,7 +540,12 @@ describe('ApiServer.onExit', () => {
 		const { server } = createServer();
 		const internals = getInternals(server);
 		const stopSpy = vi.spyOn(internals, 'stopLocked').mockResolvedValue(undefined);
-		const startSpy = vi.spyOn(internals, 'startLocked').mockResolvedValue(undefined);
+		const startSpy = vi.spyOn(internals, 'startLocked').mockImplementation(() => {
+			internals.port = 4783;
+			internals.lastStatus = 'running';
+
+			return Promise.resolve();
+		});
 		runtimeReadMock.mockReturnValue(createRuntimeState([], null));
 
 		await server.restart();
@@ -550,20 +556,34 @@ describe('ApiServer.onExit', () => {
 		expect(internals.restartInProgress).toBe(false);
 	});
 
-	it('waits for the old listener to release its port before restarting', async () => {
+	it('rejects a blocked startup instead of reporting restart success', async () => {
+		const { server } = createServer();
+		const internals = getInternals(server);
+		vi.spyOn(internals, 'stopLocked').mockResolvedValue(undefined);
+		vi.spyOn(internals, 'startLocked').mockResolvedValue(undefined);
+		runtimeReadMock.mockReturnValue(createRuntimeState([], null));
+
+		await expect(server.restart()).rejects.toThrow('not ready');
+		expect(internals.restartInProgress).toBe(false);
+	});
+
+	it('waits for the draining process after its listener releases the port', async () => {
 		const runtimeState = createRuntimeState([], 4783);
 		runtimeState.api.pid = 1234;
 		const { server } = createServer();
 		const internals = getInternals(server);
 		runtimeReadMock.mockReturnValue(runtimeState);
 		runtimeMutateMock.mockImplementation((mutator) => Promise.resolve(mutator(structuredClone(runtimeState))));
+		Object.assign(internals, { attachedPid: 1234 });
 		vi.spyOn(internals, 'checkPortHealth').mockResolvedValue(true);
-		const listenerSpy = vi.spyOn(internals, 'isPortListening').mockResolvedValueOnce(true).mockResolvedValueOnce(false);
+		const alive = vi.spyOn(ManagedProcess, 'isAlive').mockReturnValueOnce(true).mockReturnValue(false);
+		const listenerSpy = vi.spyOn(internals, 'isPortListening').mockResolvedValueOnce(true).mockResolvedValue(false);
 		vi.stubGlobal('fetch', vi.fn().mockResolvedValue({ ok: true }));
 
 		await internals.stopLocked();
 
-		expect(listenerSpy).toHaveBeenCalledTimes(2);
+		expect(listenerSpy).toHaveBeenCalledTimes(3);
+		expect(alive).toHaveBeenCalledWith(1234);
 		expect(resetApiForRestartMock).not.toHaveBeenCalled();
 	});
 

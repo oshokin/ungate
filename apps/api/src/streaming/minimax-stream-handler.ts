@@ -8,6 +8,7 @@ import {
 	providerByteLimit,
 	SSE_QUEUE_HIGH_WATER_MARK
 } from './stream-limits';
+import { readProviderBytes } from './stream-timing';
 
 import type { ChatCompletionUsage } from '../types/openai';
 import type { RequestContext, StreamResult } from '../types/proxy';
@@ -176,245 +177,243 @@ export class MiniMaxStreamHandler {
 		const { reader, streamId, modelName, context } = options;
 		let cancelled = false;
 		let resumePull: (() => void) | undefined;
-		let pullRequested = false;
 		let keepalive: SseKeepalive | undefined;
 		const maxSseEventBytes = providerByteLimit(process.env.PROVIDER_MAX_SSE_EVENT_BYTES, DEFAULT_MAX_SSE_EVENT_BYTES);
 		const maxToolArgumentBytes = providerByteLimit(process.env.PROVIDER_MAX_TOOL_ARGUMENT_BYTES, DEFAULT_MAX_TOOL_ARGUMENT_BYTES);
 
 		return new ReadableStream(
 			{
-				async start(controller) {
-					const decoder = new TextDecoder();
-					const encoder = new TextEncoder();
-					let sseBuffer = '';
-					let sentStart = false;
-					let finishReason: 'stop' | 'length' | 'tool_calls' | null = null;
-					let sawDone = false;
-					const pendingTools = new Map<number, MiniMaxToolCallDelta>();
-					let usage: ChatCompletionUsage | undefined;
-					let streamState: MiniMaxStreamState = 'content';
-					let pendingTag = '';
-
-					const safeEnqueue = (chunk: string) => {
-						try {
-							if (!cancelled) {
-								controller.enqueue(encoder.encode(chunk));
-								keepalive?.touch();
-							}
-						} catch {
-							cancelled = true;
-						}
-					};
-
-					keepalive = new SseKeepalive(() => {
-						if (cancelled || (controller.desiredSize ?? 0) <= 0) return;
-						safeEnqueue(buildChunk(streamId, modelName, sentStart ? { content: '' } : { role: 'assistant', content: '' }));
-						sentStart = true;
-					});
-					keepalive.start();
-
-					try {
-						while (true) {
-							if (cancelled) break;
-							if ((controller.desiredSize ?? 1) <= 0) {
-								if (pullRequested) {
-									pullRequested = false;
-								} else {
-									await new Promise<void>((resolve) => {
-										resumePull = resolve;
-									});
-									resumePull = undefined;
-								}
-								if (cancelled) break;
-							}
-
-							const { done, value } = await reader.read();
-							if (cancelled) break;
-
-							sseBuffer += done ? decoder.decode() : decoder.decode(value, { stream: true });
-							// Process the final event even when EOF is not preceded by a newline.
-							if (done && sseBuffer) sseBuffer += '\n';
-							if (Buffer.byteLength(sseBuffer, 'utf8') > maxSseEventBytes && !sseBuffer.includes('\n')) {
-								throw new Error(`MiniMax SSE event exceeded ${maxSseEventBytes} bytes`);
-							}
-							const lines = sseBuffer.split('\n');
-							sseBuffer = lines.pop() ?? '';
-
-							for (const rawLine of lines) {
-								const line = rawLine.endsWith('\r') ? rawLine.slice(0, -1) : rawLine;
-								if (Buffer.byteLength(line, 'utf8') > maxSseEventBytes) {
-									throw new Error(`MiniMax SSE event exceeded ${maxSseEventBytes} bytes`);
-								}
-								if (cancelled || !line.startsWith('data: ')) continue;
-
-								const data = line.slice(6);
-								if (data === '[DONE]') {
-									sawDone = true;
-									break;
-								}
-
-								try {
-									const event = JSON.parse(data) as MiniMaxStreamEvent;
-									const choice = event.choices?.[0];
-
-									if (!sentStart) {
-										safeEnqueue(buildChunk(streamId, modelName, { role: 'assistant' }));
-										sentStart = true;
-									}
-
-									if (choice?.finish_reason) {
-										finishReason = choice.finish_reason as 'stop' | 'length' | 'tool_calls';
-									}
-
-									if (event.usage?.completion_tokens !== undefined) {
-										const promptTokens = event.usage.prompt_tokens ?? context.inputTokens ?? 0;
-										const completionTokens = event.usage.completion_tokens;
-										const totalTokens = event.usage.total_tokens ?? promptTokens + completionTokens;
-										usage = {
-											prompt_tokens: promptTokens,
-											completion_tokens: completionTokens,
-											total_tokens: totalTokens,
-											...(event.usage.prompt_tokens_details !== undefined
-												? {
-														prompt_tokens_details: event.usage.prompt_tokens_details
-													}
-												: {})
-										};
-									}
-
-									const toolCallDeltas = choice?.delta?.tool_calls;
-									if (toolCallDeltas && toolCallDeltas.length > 0) {
-										for (const tc of toolCallDeltas) {
-											const previous = pendingTools.get(tc.index);
-											const argumentsValue = (previous?.function?.arguments ?? '') + (tc.function?.arguments ?? '');
-											if (Buffer.byteLength(argumentsValue, 'utf8') > maxToolArgumentBytes) {
-												throw new Error(`MiniMax tool arguments exceeded ${maxToolArgumentBytes} bytes`);
-											}
-											pendingTools.set(tc.index, {
-												index: tc.index,
-												id: tc.id ?? previous?.id,
-												type: tc.type ?? previous?.type,
-												function: {
-													name: tc.function?.name ?? previous?.function?.name,
-													arguments: argumentsValue
-												}
-											});
-										}
-										continue;
-									}
-
-									const deltaText = choice?.delta?.content;
-									if (!deltaText) {
-										continue;
-									}
-
-									const parsed = parseMiniMaxDelta(deltaText, streamState, pendingTag);
-									streamState = parsed.state;
-									pendingTag = parsed.pendingTag;
-
-									for (const segment of parsed.segments) {
-										if (!segment.text) continue;
-
-										if (segment.kind === 'reasoning') {
-											safeEnqueue(
-												buildChunk(streamId, modelName, {
-													reasoning_content: segment.text
-												})
-											);
-											continue;
-										}
-
-										safeEnqueue(
-											buildChunk(streamId, modelName, {
-												content: segment.text
-											})
-										);
-									}
-								} catch (error) {
-									logger.error(`MiniMax stream parse error: ${String(error)}`);
-									throw error;
-								}
-							}
-							if (done || sawDone) break;
-						}
-
-						if (cancelled) return;
-
-						if (pendingTag) {
-							if (streamState === 'thinking') {
-								safeEnqueue(
-									buildChunk(streamId, modelName, {
-										reasoning_content: pendingTag
-									})
-								);
-							} else {
-								safeEnqueue(buildChunk(streamId, modelName, { content: pendingTag }));
-							}
-						}
-
-						let finalReason = finishReason ?? (sawDone && pendingTools.size === 0 ? 'stop' : 'length');
-						if (pendingTools.size > 0) {
-							try {
-								if (finishReason !== 'tool_calls') throw new Error('Unfinished tool stream');
-								for (const tool of pendingTools.values()) {
-									if (!tool.id || !tool.function?.name) throw new Error('Incomplete tool identity');
-									JSON.parse(tool.function.arguments ?? '');
-								}
-								safeEnqueue(
-									buildChunk(streamId, modelName, {
-										tool_calls: [...pendingTools.values()]
-									})
-								);
-							} catch {
-								finalReason = 'length';
-							}
-						}
-						safeEnqueue(buildChunk(streamId, modelName, {}, finalReason));
-
-						if (usage) {
-							safeEnqueue(buildUsageChunk(streamId, modelName, usage));
-						}
-
-						safeEnqueue('data: [DONE]\n\n');
-					} catch (error) {
-						if (!cancelled) {
-							logger.error(`MiniMax stream processing failed: ${String(error)}`);
-							safeEnqueue(buildChunk(streamId, modelName, {}, 'length'));
-							safeEnqueue('data: [DONE]\n\n');
-						}
-					} finally {
-						keepalive?.stop();
-						if (!cancelled) {
-							try {
-								reader.cancel().catch(() => {});
-							} catch {
-								// Reader already released
-							}
-						}
-						reader.releaseLock();
-
-						try {
-							if (!cancelled) {
-								controller.close();
-							}
-						} catch {
-							// Controller already closed
-						}
-					}
+				start(controller) {
+					// Web Streams waits for start to settle before invoking pull.
+					void pump(controller);
 				},
 				pull() {
-					if (resumePull) resumePull();
-					else pullRequested = true;
+					resumePull?.();
 				},
 				cancel(reason) {
 					cancelled = true;
 					keepalive?.stop();
 					resumePull?.();
-
-					return reader.cancel(reason).catch(() => {});
+					void reader.cancel(reason).catch(() => {});
 				}
 			},
 			new CountQueuingStrategy({ highWaterMark: SSE_QUEUE_HIGH_WATER_MARK })
 		);
+
+		async function pump(controller: ReadableStreamDefaultController<Uint8Array>) {
+			const decoder = new TextDecoder();
+			const encoder = new TextEncoder();
+			let sseBuffer = '';
+			let sentStart = false;
+			let finishReason: 'stop' | 'length' | 'tool_calls' | null = null;
+			let sawDone = false;
+			const pendingTools = new Map<number, MiniMaxToolCallDelta>();
+			let usage: ChatCompletionUsage | undefined;
+			let streamState: MiniMaxStreamState = 'content';
+			let pendingTag = '';
+
+			const safeEnqueue = (chunk: string) => {
+				try {
+					if (!cancelled) {
+						controller.enqueue(encoder.encode(chunk));
+						keepalive?.touch();
+					}
+				} catch {
+					cancelled = true;
+				}
+			};
+
+			keepalive = new SseKeepalive(() => {
+				if (cancelled || (controller.desiredSize ?? 0) <= 0) return;
+				safeEnqueue(buildChunk(streamId, modelName, sentStart ? { content: '' } : { role: 'assistant', content: '' }));
+				sentStart = true;
+			});
+			keepalive.start();
+
+			try {
+				while (true) {
+					if (cancelled) break;
+					if ((controller.desiredSize ?? 1) <= 0) {
+						await new Promise<void>((resolve) => {
+							resumePull = resolve;
+						});
+						resumePull = undefined;
+						if (cancelled) break;
+					}
+
+					const { done, value } = await readProviderBytes(reader);
+					if (cancelled) break;
+
+					sseBuffer += done ? decoder.decode() : decoder.decode(value, { stream: true });
+					// Process the final event even when EOF is not preceded by a newline.
+					if (done && sseBuffer) sseBuffer += '\n';
+					if (Buffer.byteLength(sseBuffer, 'utf8') > maxSseEventBytes && !sseBuffer.includes('\n')) {
+						throw new Error(`MiniMax SSE event exceeded ${maxSseEventBytes} bytes`);
+					}
+					const lines = sseBuffer.split('\n');
+					sseBuffer = lines.pop() ?? '';
+
+					for (const rawLine of lines) {
+						const line = rawLine.endsWith('\r') ? rawLine.slice(0, -1) : rawLine;
+						if (Buffer.byteLength(line, 'utf8') > maxSseEventBytes) {
+							throw new Error(`MiniMax SSE event exceeded ${maxSseEventBytes} bytes`);
+						}
+						if (cancelled || !line.startsWith('data: ')) continue;
+
+						const data = line.slice(6);
+						if (data === '[DONE]') {
+							sawDone = true;
+							break;
+						}
+
+						try {
+							const event = JSON.parse(data) as MiniMaxStreamEvent;
+							const choice = event.choices?.[0];
+
+							if (!sentStart) {
+								safeEnqueue(buildChunk(streamId, modelName, { role: 'assistant' }));
+								sentStart = true;
+							}
+
+							if (choice?.finish_reason) {
+								finishReason = choice.finish_reason as 'stop' | 'length' | 'tool_calls';
+							}
+
+							if (event.usage?.completion_tokens !== undefined) {
+								const promptTokens = event.usage.prompt_tokens ?? context.inputTokens ?? 0;
+								const completionTokens = event.usage.completion_tokens;
+								const totalTokens = event.usage.total_tokens ?? promptTokens + completionTokens;
+								usage = {
+									prompt_tokens: promptTokens,
+									completion_tokens: completionTokens,
+									total_tokens: totalTokens,
+									...(event.usage.prompt_tokens_details !== undefined
+										? {
+												prompt_tokens_details: event.usage.prompt_tokens_details
+											}
+										: {})
+								};
+							}
+
+							const toolCallDeltas = choice?.delta?.tool_calls;
+							if (toolCallDeltas && toolCallDeltas.length > 0) {
+								for (const tc of toolCallDeltas) {
+									const previous = pendingTools.get(tc.index);
+									const argumentsValue = (previous?.function?.arguments ?? '') + (tc.function?.arguments ?? '');
+									if (Buffer.byteLength(argumentsValue, 'utf8') > maxToolArgumentBytes) {
+										throw new Error(`MiniMax tool arguments exceeded ${maxToolArgumentBytes} bytes`);
+									}
+									pendingTools.set(tc.index, {
+										index: tc.index,
+										id: tc.id ?? previous?.id,
+										type: tc.type ?? previous?.type,
+										function: {
+											name: tc.function?.name ?? previous?.function?.name,
+											arguments: argumentsValue
+										}
+									});
+								}
+								continue;
+							}
+
+							const deltaText = choice?.delta?.content;
+							if (!deltaText) {
+								continue;
+							}
+
+							const parsed = parseMiniMaxDelta(deltaText, streamState, pendingTag);
+							streamState = parsed.state;
+							pendingTag = parsed.pendingTag;
+
+							for (const segment of parsed.segments) {
+								if (!segment.text) continue;
+
+								if (segment.kind === 'reasoning') {
+									safeEnqueue(
+										buildChunk(streamId, modelName, {
+											reasoning_content: segment.text
+										})
+									);
+									continue;
+								}
+
+								safeEnqueue(
+									buildChunk(streamId, modelName, {
+										content: segment.text
+									})
+								);
+							}
+						} catch (error) {
+							logger.error(`MiniMax stream parse error: ${String(error)}`);
+							throw error;
+						}
+					}
+					if (done || sawDone) break;
+				}
+
+				if (cancelled) return;
+
+				if (pendingTag) {
+					if (streamState === 'thinking') {
+						safeEnqueue(
+							buildChunk(streamId, modelName, {
+								reasoning_content: pendingTag
+							})
+						);
+					} else {
+						safeEnqueue(buildChunk(streamId, modelName, { content: pendingTag }));
+					}
+				}
+
+				let finalReason = finishReason ?? (sawDone && pendingTools.size === 0 ? 'stop' : 'length');
+				if (pendingTools.size > 0) {
+					try {
+						if (finishReason !== 'tool_calls') throw new Error('Unfinished tool stream');
+						for (const tool of pendingTools.values()) {
+							if (!tool.id || !tool.function?.name) throw new Error('Incomplete tool identity');
+							JSON.parse(tool.function.arguments ?? '');
+						}
+						safeEnqueue(
+							buildChunk(streamId, modelName, {
+								tool_calls: [...pendingTools.values()]
+							})
+						);
+					} catch {
+						finalReason = 'length';
+					}
+				}
+				safeEnqueue(buildChunk(streamId, modelName, {}, finalReason));
+
+				if (usage) {
+					safeEnqueue(buildUsageChunk(streamId, modelName, usage));
+				}
+
+				safeEnqueue('data: [DONE]\n\n');
+			} catch (error) {
+				if (!cancelled) {
+					logger.error(`MiniMax stream processing failed: ${String(error)}`);
+					safeEnqueue(buildChunk(streamId, modelName, {}, 'length'));
+					safeEnqueue('data: [DONE]\n\n');
+				}
+			} finally {
+				keepalive?.stop();
+				if (!cancelled) {
+					try {
+						reader.cancel().catch(() => {});
+					} catch {
+						// Reader already released
+					}
+				}
+				reader.releaseLock();
+
+				try {
+					if (!cancelled) {
+						controller.close();
+					}
+				} catch {
+					// Controller already closed
+				}
+			}
+		}
 	}
 }
